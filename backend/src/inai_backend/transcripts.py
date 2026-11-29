@@ -438,15 +438,22 @@ def split_conversation(
         raise not_found()
     at = session.execute(
         text(
-            "SELECT COALESCE(started_at, created_at) AS t, source_stream_id AS s,"
-            " COALESCE(sequence_number, 0) AS q, id FROM transcript_messages"
+            "SELECT COALESCE(started_at, created_at) AS at_time, source_stream_id AS at_stream,"
+            " COALESCE(sequence_number, 0) AS at_seq, id FROM transcript_messages"
             " WHERE id = :m AND user_id = :u AND conversation_id = :c"
         ),
         {"m": at_message_id, "u": user_id, "c": conversation_id},
     ).one_or_none()
     if at is None:
         raise ApiError(422, "invalid_split_point", "The message is not in this conversation")
-    key_params = {"u": user_id, "c": conversation_id, "t": at.t, "s": at.s, "q": at.q, "i": at.id}
+    key_params = {
+        "u": user_id,
+        "c": conversation_id,
+        "t": at.at_time,
+        "s": at.at_stream,
+        "q": at.at_seq,
+        "i": at.id,
+    }
     after = (
         f"({_ORDER_KEY}) >= (CAST(:t AS timestamptz), CAST(:s AS uuid),"
         " CAST(:q AS bigint), CAST(:i AS uuid))"
@@ -483,7 +490,7 @@ def split_conversation(
                 "SELECT id FROM capture_gaps WHERE user_id = :u AND conversation_id = :c"
                 " AND started_at >= :t ORDER BY started_at, id"
             ),
-            {"u": user_id, "c": conversation_id, "t": at.t},
+            {"u": user_id, "c": conversation_id, "t": at.at_time},
         ).scalars()
     )
     live = [cp for cp in checkpoints if cp.status in SLOT_STATUSES]
@@ -516,7 +523,7 @@ def split_conversation(
             "src": source,
             "st": parent.status,
             "lang": parent.language_hint,
-            "sa": at.t,
+            "sa": at.at_time,
             "ea": parent.ended_at,
             "o": new_order,
             "rev": first,
@@ -546,7 +553,7 @@ def split_conversation(
             "UPDATE session_events SET conversation_id = :n"
             " WHERE user_id = :u AND conversation_id = :c AND occurred_at >= :t"
         ),
-        {"n": new_conversation_id, "u": user_id, "c": conversation_id, "t": at.t},
+        {"n": new_conversation_id, "u": user_id, "c": conversation_id, "t": at.at_time},
     )
     if live:
         # New finals route to the conversation that now holds the live portion.
