@@ -11,6 +11,7 @@ on:
       - "app/**"
       - "shared/**"
       - ".github/workflows/integration-ci.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 permissions:
@@ -56,7 +57,10 @@ jobs:
       - name: Type check
         run: uv run mypy
       - name: Tests (PostgreSQL required)
-        run: uv run pytest -p no:cacheprovider
+        run: uv run pytest -p no:cacheprovider --junitxml=reports/pytest.xml
+      - name: Publish backend results
+        if: always()
+        run: python3 ../.github/scripts/junit_annotations.py backend reports/pytest.xml
 
   app-js:
     runs-on: ubuntu-latest
@@ -119,9 +123,22 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest --console=plain
+      - name: Publish Android JVM results
+        if: always()
+        run: >-
+          python3 .github/scripts/junit_annotations.py android-jvm
+          app/android/app/build/test-results/testDebugUnitTest
       - name: Android transport end-to-end against the real backend
         working-directory: backend
-        run: uv run python -m tests.e2e.run_android_e2e
+        run: uv run python -m tests.e2e.run_android_e2e > ../e2e-output.txt 2>&1
+      - name: Publish end-to-end results
+        if: always()
+        run: |
+          python3 .github/scripts/junit_annotations.py android-e2e \
+            app/android/app/build/test-results/testDebugUnitTest/TEST-com.inai.audio.core.BackendEndToEndTest.xml
+          # Last lines of the runner output (synthetic data only) for diagnosis.
+          tail -n 25 e2e-output.txt | sed 's/%/%25/g' | tr '\n' '\r' | sed 's/\r/%0A/g' \
+            | xargs -0 -I{} echo "::notice title=android-e2e runner tail::{}" || true
       - name: Test reports
         if: always()
         uses: actions/upload-artifact@v4
