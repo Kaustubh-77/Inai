@@ -54,6 +54,8 @@ function services(engine: FakeAudioEngine): Services {
   };
 }
 
+const navigate = jest.fn();
+
 async function renderRecording(
   engine: FakeAudioEngine,
   prefs: Partial<Preferences> = {},
@@ -66,8 +68,7 @@ async function renderRecording(
         initialPreferences={{ language: 'en', ...prefs }}
       >
         <RecordingScreen
-          // Navigation props are not used by the screen beyond route params.
-          navigation={{} as never}
+          navigation={{ navigate } as never}
           route={{ key: 'r', name: 'Recording', params: { mode: 'specific' } }}
         />
       </AppProvider>,
@@ -216,6 +217,18 @@ describe('RecordingScreen', () => {
     vibrate.mockRestore();
   });
 
+  it('shows the active language and, after stopping, opens the saved transcript', async () => {
+    const engine = new FakeAudioEngine();
+    const r = await renderRecording(engine);
+    await press(r.root, 'recording-start');
+    expect(texts(r.root)).toContain('Captions in English (English)');
+    const conversationId = engine.status.conversationId;
+    await press(r.root, 'recording-stop');
+    await press(r.root, 'recording-view-transcript');
+    expect(navigate).toHaveBeenCalledWith('ConversationDetail', {
+      conversationId,
+    });
+  });
   it('re-attaches to a capture that kept running while JS was away', async () => {
     const engine = new FakeAudioEngine();
     engine.status = {

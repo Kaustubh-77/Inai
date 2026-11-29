@@ -11,14 +11,20 @@ import {
   UnconfiguredAuthService,
   type AuthService,
 } from './src/auth/AuthService';
+import { DevTestAuthService } from './src/auth/DevTestAuthService';
 import { config } from './src/config';
 import { createAudioEngine } from './src/native/engine';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { AppProvider, type Services } from './src/state/AppContext';
 
-export function createServices(
-  auth: AuthService = new UnconfiguredAuthService(),
-): Services {
+function defaultAuth(): AuthService {
+  // The Firebase implementation replaces this once a Firebase project exists.
+  return __DEV__ && config.devTestBackendAuth
+    ? new DevTestAuthService()
+    : new UnconfiguredAuthService();
+}
+
+export function createServices(auth: AuthService = defaultAuth()): Services {
   return {
     auth,
     api: new ApiClient({

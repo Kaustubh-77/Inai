@@ -53,3 +53,12 @@ describe('token bridge', () => {
     });
   });
 });
+
+describe('DevTestAuthService', () => {
+  it('produces only test-double tokens for the loopback test backend', async () => {
+    const { DevTestAuthService } = require('../src/auth/DevTestAuthService');
+    const auth = new DevTestAuthService('tester');
+    expect(auth.current()).toMatchObject({ status: 'signed_in' });
+    await expect(auth.getIdToken()).resolves.toBe('good:tester');
+  });
+});

@@ -77,6 +77,8 @@ const en = {
   'recording.waiting': 'Captions will appear here when someone speaks.',
   'recording.resumeNeedsYou': 'Tap Resume to continue recording.',
   'recording.language': 'Language',
+  'recording.languageActive': 'Captions in {language}',
+  'recording.viewTranscript': 'View saved transcript',
 
   'gap.label': 'Not captured',
   'gap.ongoing': 'Not captured (ongoing)',

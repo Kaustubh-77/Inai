@@ -78,7 +78,10 @@ function StatusIndicator({
   );
 }
 
-export function RecordingScreen({ route }: Props): React.JSX.Element {
+export function RecordingScreen({
+  route,
+  navigation,
+}: Props): React.JSX.Element {
   const { mode } = route.params;
   const { services, prefs, update } = useApp();
   const { engine } = services;
@@ -209,6 +212,18 @@ export function RecordingScreen({ route }: Props): React.JSX.Element {
         {recording.error ? (
           <Banner message={t('common.error')} tone="danger" />
         ) : null}
+        {view.phase === 'stopped' && view.engine.conversationId ? (
+          <Button
+            label={t('recording.viewTranscript')}
+            kind="secondary"
+            onPress={() =>
+              navigation.navigate('ConversationDetail', {
+                conversationId: view.engine.conversationId as string,
+              })
+            }
+            testID="recording-view-transcript"
+          />
+        ) : null}
         <Button
           label={t('home.startConversation')}
           large
@@ -239,6 +254,13 @@ export function RecordingScreen({ route }: Props): React.JSX.Element {
         label={stateLabel}
         recording={view.phase === 'recording'}
       />
+      {language ? (
+        <Body muted>
+          {t('recording.languageActive', {
+            language: `${language.display_name_native} (${language.display_name_en})`,
+          })}
+        </Body>
+      ) : null}
       {alert && view.phase !== 'reconnecting' ? (
         <Banner
           message={tDynamic(
