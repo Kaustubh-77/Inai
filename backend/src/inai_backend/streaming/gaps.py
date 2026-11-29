@@ -177,9 +177,11 @@ def _insert(
         text(
             "INSERT INTO capture_gaps (user_id, source_stream_id, conversation_id, client_gap_id,"
             " server_gap_key, reason, reported_by, client_start, client_end, server_start_bound,"
-            " server_end_bound, started_at, start_estimated, ended_at, end_estimated, sync_rev)"
+            " server_end_bound, started_at, start_estimated, ended_at, end_estimated, sync_rev,"
+            " day_session_id)"
             " VALUES (:u, :s, :c, :cg, :sk, :r, :by, :cs, :ce, :ss, :se, :st, :ste, :en, :ene,"
-            " :rev)"
+            " :rev, (SELECT day_session_id FROM stream_checkpoints"
+            " WHERE user_id = :u AND client_stream_id = :s))"
             " RETURNING id"
         ),
         {

@@ -104,8 +104,10 @@ class StreamStart(Envelope):
     stream_id: uuid.UUID
     resume: bool = False
     # New streams only:
-    mode: Literal["specific"] = "specific"
+    mode: Literal["specific", "full_day_hybrid"] = "specific"
     conversation: ConversationRef | None = None
+    # Full-Day: the day the stream records into (created with POST /v1/day-sessions).
+    day_session_id: uuid.UUID | None = None
     language: str | None = None
     audio_format: str | None = None
     anchor_utc_ms: int | None = None
@@ -126,6 +128,20 @@ class StreamResume(_StreamScoped):
 
 class StreamEnd(_StreamScoped):
     type: Literal["stream.end"]
+
+
+class SegmentSuggested(_StreamScoped):
+    """Native VAD saw sustained silence starting at ``at_offset_ms`` (Full-Day only)."""
+
+    type: Literal["segment.suggested"]
+    at_offset_ms: int = Field(ge=0)
+
+
+class SegmentNew(_StreamScoped):
+    """The user asked for a new conversation at ``at_offset_ms`` (Full-Day only)."""
+
+    type: Literal["segment.new"]
+    at_offset_ms: int = Field(ge=0)
 
 
 class CaptureGapReport(_StreamScoped):
@@ -151,7 +167,9 @@ ClientMessage = Annotated[
     | StreamPause
     | StreamResume
     | StreamEnd
-    | CaptureGapReport,
+    | CaptureGapReport
+    | SegmentSuggested
+    | SegmentNew,
     Field(discriminator="type"),
 ]
 _client_adapter: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)

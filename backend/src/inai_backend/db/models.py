@@ -249,6 +249,11 @@ class StreamCheckpoint(Base):
     paused_at: Mapped[dt.datetime | None] = _tstz(nullable=True)
     ended_reason: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[dt.datetime] = _tstz(nullable=False, default_now=True)
+    # Full-Day segment routing (0003). Composite ownership FKs are created by the migration.
+    day_session_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    segment_pending: Mapped[str | None] = mapped_column(Text)
+    boundary_at: Mapped[dt.datetime | None] = _tstz(nullable=True)
+    previous_conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
 
 class CaptureGap(Base):

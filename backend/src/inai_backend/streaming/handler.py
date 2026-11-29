@@ -31,6 +31,8 @@ from inai_backend.streaming.protocol import (
     CaptureGapReport,
     CloseCode,
     ProtocolError,
+    SegmentNew,
+    SegmentSuggested,
     StreamAuth,
     StreamEnd,
     StreamPause,
@@ -191,6 +193,8 @@ class StreamConnection:
                 await self._on_end()
             elif isinstance(msg, CaptureGapReport):
                 await self._on_gap(msg)
+            elif isinstance(msg, SegmentSuggested | SegmentNew):
+                await self._on_segment(msg)
 
     # --- start / resume -------------------------------------------------------------------
 
@@ -234,6 +238,13 @@ class StreamConnection:
         assert entry is not None
         if msg.audio_format not in self.provider.capabilities.audio_formats:
             raise ProtocolError(CloseCode.PROTOCOL_ERROR, "unsupported_audio_format")
+        if msg.continues_stream_id is None:
+            if msg.mode == "full_day_hybrid" and (
+                msg.day_session_id is None or msg.conversation is not None
+            ):
+                raise ProtocolError(CloseCode.PROTOCOL_ERROR, "full_day_needs_day_session_only")
+            if msg.mode == "specific" and msg.day_session_id is not None:
+                raise ProtocolError(CloseCode.PROTOCOL_ERROR, "specific_has_no_day_session")
         now = self.now()
         anchor = Anchor.from_client(msg.anchor_utc_ms, now, self.s.settings.clock_skew_threshold_ms)
         user_id = self.user_id
@@ -251,6 +262,8 @@ class StreamConnection:
                     anchor_utc=anchor.utc,
                     clock_skew_ms=anchor.clock_skew_ms,
                     now=now,
+                    mode=msg.mode,
+                    day_session_id=msg.day_session_id,
                 )
             )
         except service.StreamRejected as exc:
@@ -322,6 +335,7 @@ class StreamConnection:
                 last_accepted_sequence=state.last_accepted_sequence,
                 stream_status=state.status,
                 conversation_id=str(state.conversation_id) if state.conversation_id else None,
+                day_session_id=str(state.day_session_id) if state.day_session_id else None,
             )
         )
 
@@ -544,6 +558,29 @@ class StreamConnection:
         await self.out.close_normal(stream_id, "stream_ended")
         raise _Closed
 
+    async def _on_segment(self, msg: "SegmentSuggested | SegmentNew") -> None:
+        runtime = self.runtime
+        assert runtime is not None
+        user_id, stream_id, now = runtime.user_id, runtime.stream_id, self.now()
+        source = "manual_segment" if isinstance(msg, SegmentNew) else "auto_segment"
+        at = runtime.anchor.at(msg.at_offset_ms)
+        outcome = await self.db(
+            lambda s: service.apply_boundary(
+                s,
+                user_id,
+                stream_id,
+                source=source,
+                at=at,
+                client_event_id=msg.event_id,
+                now=now,
+            )
+        )
+        await self.out.send(
+            server_message(
+                "audio.ack", stream_id, in_reply_to=str(msg.event_id), segment=outcome.value
+            )
+        )
+
     async def _on_gap(self, msg: CaptureGapReport) -> None:
         runtime = self.runtime
         assert runtime is not None
@@ -566,6 +603,8 @@ class StreamConnection:
 async def _consume(services: Services, runtime: StreamRuntime, current: ProviderSession) -> None:
     """Read one provider session's results: forward partials, persist and forward finals."""
     user_id, stream_id = runtime.user_id, runtime.stream_id
+    limit = services.settings.max_segment_s
+    max_segment = dt.timedelta(seconds=limit) if limit else None
     try:
         async for result in current.asr.results():
             if result.kind is ResultKind.PARTIAL:
@@ -598,11 +637,21 @@ async def _consume(services: Services, runtime: StreamRuntime, current: Provider
                     language=runtime.language,
                     provider_locale=r.provider_locale or runtime.provider_locale,
                     confidence=r.confidence,
+                    max_segment=max_segment,
                 ),
             )
             if persisted is None:
                 log.warning("final_dropped_no_routing_target")
                 continue
+            if runtime.outbound is not None and persisted.opened_source is not None:
+                await runtime.outbound.send(
+                    server_message(
+                        "segment.opened",
+                        stream_id,
+                        conversation_id=str(persisted.conversation_id),
+                        source=persisted.opened_source,
+                    )
+                )
             if runtime.outbound is not None:
                 await runtime.outbound.send(
                     server_message(

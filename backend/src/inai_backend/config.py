@@ -78,6 +78,8 @@ class Settings:
     # Planned provider rotation starts this long before the adapter's max session duration
     # (capped at a quarter of it). Applies only when the adapter declares a limit (T2.5).
     rotation_margin_s: float = 10.0
+    # Full-Day: close a segment once it lasts this long (T6.2). None: no maximum.
+    max_segment_s: float | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -100,4 +102,9 @@ class Settings:
             deleted_account_guard_hours=_positive_int(e, "INAI_DELETED_ACCOUNT_GUARD_HOURS", 24),
             maintenance_interval_s=_positive_float(e, "INAI_MAINTENANCE_INTERVAL_S", 3600.0),
             rotation_margin_s=_positive_float(e, "INAI_ROTATION_MARGIN_S", 10.0),
+            max_segment_s=(
+                _positive_float(e, "INAI_MAX_SEGMENT_S")
+                if e.get("INAI_MAX_SEGMENT_S", "").strip()
+                else None
+            ),
         )

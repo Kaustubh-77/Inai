@@ -7,12 +7,13 @@ a repeated key returns the current state instead of re-applying the operation.
 import datetime as dt
 import uuid
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Header, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from inai_backend import account, transcripts
+from inai_backend import account, days, transcripts
 from inai_backend.api.deps import (
     CurrentUserDep,
     ServicesDep,
@@ -27,6 +28,7 @@ from inai_backend.streaming.protocol import CloseCode
 
 router = APIRouter(prefix="/v1")
 SPLIT_NAMESPACE = uuid.UUID("5b0f4b8e-9a63-4e8e-8f3a-2f0c3d6a1e77")
+DAY_NAMESPACE = uuid.UUID("7d1c2a90-3b4e-4f5a-8c6d-9e0f1a2b3c4d")
 MAX_TEXT = 10_000
 
 
@@ -342,6 +344,79 @@ async def sync_changes(
     result: dict[str, Any] = await _run(
         services, lambda s: transcripts.sync_changes(s, user.id, cursor, page)
     )
+    return result
+
+
+# --- day sessions (Full-Day, T6.1) ----------------------------------------------------------
+
+
+class CreateDay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID | None = None
+    local_date: dt.date
+    timezone: str = Field(min_length=1, max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("timezone must be an IANA time zone name") from exc
+        return value
+
+
+@router.post("/day-sessions", status_code=201)
+async def create_day(
+    body: CreateDay,
+    user: CurrentUserDep,
+    services: ServicesDep,
+    response: Response,
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    op_id = parse_idempotency_key(idempotency_key)
+    day_id = body.id or (uuid.uuid5(DAY_NAMESPACE, f"{user.id}:{op_id}") if op_id else uuid.uuid4())
+    now = services.clock.now()
+    row, created = await _run(
+        services,
+        lambda s: days.create_day(s, user.id, day_id, body.local_date, body.timezone, now),
+    )
+    if not created:
+        response.status_code = 200
+    result: dict[str, Any] = row
+    return result
+
+
+@router.get("/day-sessions/{day_id}")
+async def get_day(day_id: uuid.UUID, user: CurrentUserDep, services: ServicesDep) -> dict[str, Any]:
+    result: dict[str, Any] = await _run(services, lambda s: days.day_detail(s, user.id, day_id))
+    return result
+
+
+@router.post("/day-sessions/{day_id}/pause")
+async def pause_day(
+    day_id: uuid.UUID, user: CurrentUserDep, services: ServicesDep
+) -> dict[str, Any]:
+    result: dict[str, Any] = await _run(services, lambda s: days.pause_day(s, user.id, day_id))
+    return result
+
+
+@router.post("/day-sessions/{day_id}/resume")
+async def resume_day(
+    day_id: uuid.UUID, user: CurrentUserDep, services: ServicesDep
+) -> dict[str, Any]:
+    result: dict[str, Any] = await _run(services, lambda s: days.resume_day(s, user.id, day_id))
+    return result
+
+
+@router.post("/day-sessions/{day_id}/end")
+async def end_day(day_id: uuid.UUID, user: CurrentUserDep, services: ServicesDep) -> dict[str, Any]:
+    now = services.clock.now()
+    day, ended = await _run(services, lambda s: days.end_day(s, user.id, day_id, now))
+    for stream_id in ended:
+        await services.registry.discard(user.id, stream_id, CloseCode.STREAM_ENDED)
+    result: dict[str, Any] = day
     return result
 
 

@@ -50,6 +50,7 @@ class StreamState:
     provider_locale: str | None
     provider_session_count: int
     language: str | None
+    day_session_id: uuid.UUID | None = None
 
 
 def _event(
@@ -103,8 +104,35 @@ def _set_conversation_status(
 
 _STATE_COLUMNS = (
     "id, client_stream_id, status, conversation_id, last_accepted_sequence, anchor_utc,"
-    " clock_skew_ms, provider_id, provider_locale, provider_session_count, grace_expires_at"
+    " clock_skew_ms, provider_id, provider_locale, provider_session_count, grace_expires_at,"
+    " day_session_id, segment_pending, previous_conversation_id, boundary_at"
 )
+
+
+def _set_day_status(
+    session: Session,
+    user_id: uuid.UUID,
+    day_id: uuid.UUID | None,
+    status: str,
+    ended_at: dt.datetime | None = None,
+) -> None:
+    """Day session status follows its stream (design.md section 8, state table)."""
+    if day_id is None:
+        return
+    session.execute(
+        text(
+            "UPDATE day_sessions SET status = :st, ended_at = COALESCE(:e, ended_at),"
+            " sync_rev = :rev, updated_at = now()"
+            " WHERE id = :d AND user_id = :u AND status <> 'completed' AND status <> :st"
+        ),
+        {
+            "st": status,
+            "e": ended_at,
+            "rev": next_sync_rev(session, user_id),
+            "d": day_id,
+            "u": user_id,
+        },
+    )
 
 
 def _state(row: Any, language: str | None = None) -> StreamState:
@@ -120,6 +148,7 @@ def _state(row: Any, language: str | None = None) -> StreamState:
         provider_locale=row.provider_locale,
         provider_session_count=int(row.provider_session_count),
         language=language,
+        day_session_id=row.day_session_id,
     )
 
 
@@ -165,6 +194,7 @@ def _expire_locked(
     if updated is None:
         return False
     _set_conversation_status(session, user_id, row.conversation_id, "interrupted")
+    _set_day_status(session, user_id, row.day_session_id, "interrupted")
     # Start bound: end of the last accepted audio when known; otherwise the disconnect time.
     start_bound = last_audio_end or (row.grace_expires_at - dt.timedelta(seconds=grace_s))
     record_server_gap(
@@ -301,6 +331,8 @@ def start_stream(
     anchor_utc: dt.datetime,
     clock_skew_ms: int,
     now: dt.datetime,
+    mode: str = "specific",
+    day_session_id: uuid.UUID | None = None,
 ) -> StreamState:
     """Create a new stream. Raises ``StreamRejected``; the caller's transaction then rolls back,
     so a rejected stream leaves no checkpoint, conversation or event behind."""
@@ -341,17 +373,56 @@ def start_stream(
     except IntegrityError as exc:
         raise StreamRejected(CloseCode.STREAM_ALREADY_ACTIVE) from exc
 
-    if continued is not None and continued.conversation_id is not None:
+    day_id: uuid.UUID | None = None
+    segment_pending: str | None = None
+    previous_id: uuid.UUID | None = None
+    boundary_at: dt.datetime | None = None
+    if continued is not None and continued.day_session_id is not None:
+        # A continued full-day stream keeps the day and its segment routing (A11).
+        day_id = continued.day_session_id
+        conversation_id = continued.conversation_id
+        segment_pending = continued.segment_pending or (
+            None if conversation_id is not None else "auto_segment"
+        )
+        previous_id = continued.previous_conversation_id
+        boundary_at = continued.boundary_at
+        _set_conversation_status(session, user_id, conversation_id, "active")
+        _set_day_status(session, user_id, day_id, "active")
+    elif continued is not None and continued.conversation_id is not None:
         conversation_id = continued.conversation_id
         _set_conversation_status(session, user_id, conversation_id, "active")
+    elif mode == "full_day_hybrid":
+        day = session.execute(
+            text("SELECT id, status FROM day_sessions WHERE id = :d AND user_id = :u FOR UPDATE"),
+            {"d": day_session_id, "u": user_id},
+        ).one_or_none()
+        if day is None or day.status == "completed":
+            raise StreamRejected(CloseCode.INVALID_CONVERSATION)
+        day_id = day.id
+        # No conversation yet: the first accepted speech content creates one (no empty
+        # segments).
+        conversation_id = None
+        segment_pending = "auto_segment"
+        _set_day_status(session, user_id, day_id, "active")
     elif conversation is not None:
         conversation_id = _prepare_conversation(session, user_id, conversation, language, now)
     else:
         raise StreamRejected(CloseCode.INVALID_CONVERSATION)
 
     session.execute(
-        text("UPDATE stream_checkpoints SET conversation_id = :c WHERE id = :id"),
-        {"c": conversation_id, "id": checkpoint_id},
+        text(
+            "UPDATE stream_checkpoints SET conversation_id = :c, day_session_id = :d,"
+            " segment_pending = :sp, previous_conversation_id = :pc, boundary_at = :ba"
+            " WHERE id = :id"
+        ),
+        {
+            "c": conversation_id,
+            "d": day_id,
+            "sp": segment_pending,
+            "pc": previous_id,
+            "ba": boundary_at,
+            "id": checkpoint_id,
+        },
     )
     _event(
         session,
@@ -465,13 +536,14 @@ def pause_stream(
         text(
             "UPDATE stream_checkpoints SET status = 'paused', paused_at = :now, updated_at = now()"
             " WHERE user_id = :u AND client_stream_id = :s AND status = 'active'"
-            " RETURNING id, conversation_id"
+            " RETURNING id, conversation_id, day_session_id"
         ),
         {"u": user_id, "s": stream_id, "now": now},
     ).first()
     if row is None:
         return False
     _set_conversation_status(session, user_id, row.conversation_id, "paused")
+    _set_day_status(session, user_id, row.day_session_id, "paused")
     _event(session, user_id, row.conversation_id, "pause", now, {"checkpoint_id": str(row.id)})
     return True
 
@@ -483,13 +555,14 @@ def resume_paused(
         text(
             "UPDATE stream_checkpoints SET status = 'active', paused_at = NULL, updated_at = now()"
             " WHERE user_id = :u AND client_stream_id = :s AND status = 'paused'"
-            " RETURNING id, conversation_id"
+            " RETURNING id, conversation_id, day_session_id"
         ),
         {"u": user_id, "s": stream_id},
     ).first()
     if row is None:
         return False
     _set_conversation_status(session, user_id, row.conversation_id, "active")
+    _set_day_status(session, user_id, row.day_session_id, "active")
     _event(session, user_id, row.conversation_id, "resume", now, {"checkpoint_id": str(row.id)})
     return True
 
@@ -509,13 +582,15 @@ def end_stream(
             "UPDATE stream_checkpoints SET status = 'ended', ended_reason = :r, paused_at = NULL,"
             " grace_expires_at = NULL, updated_at = now()"
             " WHERE user_id = :u AND client_stream_id = :s AND status = ANY(:from_statuses)"
-            " RETURNING id, conversation_id"
+            " RETURNING id, conversation_id, day_session_id"
         ),
         {"u": user_id, "s": stream_id, "r": reason, "from_statuses": list(from_statuses)},
     ).first()
     if row is None:
         return False
     _set_conversation_status(session, user_id, row.conversation_id, "completed", ended_at=now)
+    # In Full-Day mode, stopping the stream ends the day ("End Day").
+    _set_day_status(session, user_id, row.day_session_id, "completed", ended_at=now)
     event = "stream_ended_remotely" if reason == "remote_user_end" else "stream_ended"
     _event(session, user_id, row.conversation_id, event, now, {"checkpoint_id": str(row.id)})
     return True
@@ -581,6 +656,133 @@ class PersistedFinal:
     message_id: uuid.UUID
     conversation_id: uuid.UUID
     created: bool
+    # Set when this final opened a new Full-Day conversation (sent as segment.opened).
+    opened_source: str | None = None
+
+
+class BoundaryOutcome(StrEnum):
+    APPLIED = "applied"
+    RECORDED = "recorded"  # automatic suggestion while auto-segmentation is off
+    PENDING = "pending"  # a boundary is already waiting for the next speech
+    DUPLICATE = "duplicate"
+    NOT_FULL_DAY = "not_full_day"
+
+
+def _auto_segmentation_enabled(session: Session, user_id: uuid.UUID) -> bool:
+    value = session.execute(
+        text("SELECT auto_segmentation_enabled FROM user_settings WHERE user_id = :u"),
+        {"u": user_id},
+    ).scalar_one_or_none()
+    return True if value is None else bool(value)
+
+
+def _apply_boundary_locked(
+    session: Session, user_id: uuid.UUID, checkpoint: Any, source: str, at: dt.datetime
+) -> None:
+    """Closes the current segment at ``at``; the next speech opens a new conversation."""
+    session.execute(
+        text(
+            "UPDATE stream_checkpoints SET previous_conversation_id = conversation_id,"
+            " conversation_id = NULL, segment_pending = :src, boundary_at = :at,"
+            " updated_at = now() WHERE id = :id"
+        ),
+        {"src": source, "at": at, "id": checkpoint.id},
+    )
+    _set_conversation_status(session, user_id, checkpoint.conversation_id, "completed", ended_at=at)
+
+
+def apply_boundary(
+    session: Session,
+    user_id: uuid.UUID,
+    stream_id: uuid.UUID,
+    *,
+    source: str,
+    at: dt.datetime,
+    client_event_id: uuid.UUID,
+    now: dt.datetime,
+) -> BoundaryOutcome:
+    """Segment boundary from native VAD (``auto_segment``) or the user (``manual_segment``).
+
+    Idempotent by the client's event id (retries after a reconnect apply once). An automatic
+    suggestion is applied only while auto-segmentation is enabled; otherwise it is recorded.
+    """
+    checkpoint = _lock(session, user_id, stream_id)
+    if checkpoint is None or checkpoint.day_session_id is None:
+        return BoundaryOutcome.NOT_FULL_DAY
+    fresh = session.execute(
+        text(
+            "INSERT INTO session_events (user_id, day_session_id, conversation_id,"
+            " client_event_id, event_type, occurred_at, metadata)"
+            " VALUES (:u, :d, :c, :e, :t, :at, CAST(:m AS jsonb))"
+            " ON CONFLICT (user_id, client_event_id) DO NOTHING RETURNING id"
+        ),
+        {
+            "u": user_id,
+            "d": checkpoint.day_session_id,
+            "c": checkpoint.conversation_id,
+            "e": client_event_id,
+            "t": "boundary_manual" if source == "manual_segment" else "boundary_suggested",
+            "at": at,
+            "m": json.dumps({"checkpoint_id": str(checkpoint.id)}),
+        },
+    ).first()
+    if fresh is None:
+        return BoundaryOutcome.DUPLICATE
+    if source == "auto_segment" and not _auto_segmentation_enabled(session, user_id):
+        return BoundaryOutcome.RECORDED
+    if checkpoint.conversation_id is None:
+        if source == "manual_segment":
+            session.execute(
+                text("UPDATE stream_checkpoints SET segment_pending = :s WHERE id = :id"),
+                {"s": source, "id": checkpoint.id},
+            )
+        return BoundaryOutcome.PENDING
+    _apply_boundary_locked(session, user_id, checkpoint, source, at)
+    return BoundaryOutcome.APPLIED
+
+
+def _open_segment(
+    session: Session,
+    user_id: uuid.UUID,
+    checkpoint: Any,
+    started_at: dt.datetime,
+    language: str | None,
+) -> tuple[uuid.UUID, str]:
+    """Creates the next conversation of the day on its first final (no empty segments)."""
+    day = session.execute(
+        text("SELECT local_date, timezone FROM day_sessions WHERE id = :d AND user_id = :u"),
+        {"d": checkpoint.day_session_id, "u": user_id},
+    ).one()
+    source = checkpoint.segment_pending or "auto_segment"
+    conversation_id = session.execute(
+        text(
+            "INSERT INTO conversations (user_id, day_session_id, local_date, timezone, source,"
+            " status, language_hint, started_at, segment_order, sync_rev)"
+            " SELECT :u, :d, :ld, :tz, :src, 'active', :lang, :sa,"
+            " COALESCE(max(segment_order), 0) + 1, :rev"
+            " FROM conversations WHERE user_id = :u AND day_session_id = :d"
+            " RETURNING id"
+        ),
+        {
+            "u": user_id,
+            "d": checkpoint.day_session_id,
+            "ld": day.local_date,
+            "tz": day.timezone,
+            "src": source,
+            "lang": language,
+            "sa": started_at,
+            "rev": next_sync_rev(session, user_id),
+        },
+    ).scalar_one()
+    session.execute(
+        text(
+            "UPDATE stream_checkpoints SET conversation_id = :c, segment_pending = NULL,"
+            " updated_at = now() WHERE id = :id"
+        ),
+        {"c": conversation_id, "id": checkpoint.id},
+    )
+    _event(session, user_id, conversation_id, "segment_opened", started_at, {"source": source})
+    return conversation_id, source
 
 
 def persist_final(
@@ -594,13 +796,16 @@ def persist_final(
     language: str | None,
     provider_locale: str | None,
     confidence: float | None,
+    max_segment: dt.timedelta | None = None,
 ) -> PersistedFinal | None:
     """Persist a final result into the stream's *current* routing target, exactly once.
 
-    Returns ``None`` if the stream no longer routes anywhere (its conversation was deleted).
+    Full-Day routing: a final for speech that started before the last boundary goes to the
+    previous conversation; otherwise a pending boundary opens a new conversation now. Returns
+    ``None`` if the stream no longer routes anywhere (its conversation was deleted).
     """
     checkpoint = _lock(session, user_id, stream_id)
-    if checkpoint is None or checkpoint.conversation_id is None:
+    if checkpoint is None:
         return None
     existing = session.execute(
         text(
@@ -611,6 +816,35 @@ def persist_final(
     ).one_or_none()
     if existing is not None:
         return PersistedFinal(existing.id, existing.conversation_id, created=False)
+
+    target = checkpoint.conversation_id
+    opened: str | None = None
+    if checkpoint.day_session_id is not None:
+        late = (
+            checkpoint.previous_conversation_id is not None
+            and checkpoint.boundary_at is not None
+            and timing.started_at < checkpoint.boundary_at
+        )
+        if late:
+            target = checkpoint.previous_conversation_id
+        elif target is not None and max_segment is not None:
+            began = session.execute(
+                text("SELECT started_at FROM conversations WHERE id = :c AND user_id = :u"),
+                {"c": target, "u": user_id},
+            ).scalar_one_or_none()
+            if began is not None and timing.started_at - began >= max_segment:
+                # Configured maximum segment duration: close it at this final's start.
+                _apply_boundary_locked(
+                    session, user_id, checkpoint, "auto_segment", timing.started_at
+                )
+                checkpoint = _lock(session, user_id, stream_id)
+                target = None
+        if target is None and not late:
+            target, opened = _open_segment(
+                session, user_id, checkpoint, timing.started_at, language
+            )
+    if target is None:
+        return None
     message_id = session.execute(
         text(
             "INSERT INTO transcript_messages (user_id, conversation_id, source_stream_id,"
@@ -622,7 +856,7 @@ def persist_final(
         ),
         {
             "u": user_id,
-            "c": checkpoint.conversation_id,
+            "c": target,
             "s": stream_id,
             "k": source_event_key,
             "o": original_text,
@@ -638,4 +872,4 @@ def persist_final(
             "rev": next_sync_rev(session, user_id),
         },
     ).scalar_one()
-    return PersistedFinal(message_id, checkpoint.conversation_id, created=True)
+    return PersistedFinal(message_id, target, created=True, opened_source=opened)

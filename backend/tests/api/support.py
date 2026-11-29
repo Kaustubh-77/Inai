@@ -203,11 +203,19 @@ class StreamSocket:
         language: str = "en",
         audio_format: str = "fake/any",
         resume: bool = False,
+        day_session_id: uuid.UUID | None = None,
     ) -> None:
         fields: dict[str, Any] = {"stream_id": str(stream_id), "resume": resume}
         if audio_format is not None:
             fields["audio_format"] = audio_format
-        if not resume:
+        if not resume and day_session_id is not None:
+            fields.update(
+                mode="full_day_hybrid",
+                day_session_id=str(day_session_id),
+                language=language,
+                anchor_utc_ms=START_MS,
+            )
+        elif not resume:
             fields.update(
                 language=language,
                 anchor_utc_ms=START_MS,
@@ -262,4 +270,16 @@ def open_stream(
     ws.auth(f"good:{subject}")
     ws.recv_until("stream.auth.ok")
     ws.start(stream_id, conversation_id)
+    return cm, ws, ws.recv_until("audio.ack")
+
+
+def open_day_stream(
+    h: Harness, subject: str, stream_id: uuid.UUID, day_id: uuid.UUID
+) -> tuple[Any, StreamSocket, dict[str, Any]]:
+    """Connect, authenticate and start a Full-Day stream into an existing day."""
+    cm = h.client.websocket_connect("/v1/stream")
+    ws = StreamSocket(cm.__enter__())
+    ws.auth(f"good:{subject}")
+    ws.recv_until("stream.auth.ok")
+    ws.start(stream_id, day_session_id=day_id)
     return cm, ws, ws.recv_until("audio.ack")
