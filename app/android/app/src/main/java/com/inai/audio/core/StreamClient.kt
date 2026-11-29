@@ -52,7 +52,8 @@ interface TokenProvider {
 
 data class StreamSession(
   val streamId: String,
-  val conversationId: String,
+  /** Specific Conversation target; null in Full-Day mode (segments are created by the server). */
+  val conversationId: String?,
   val localDate: String,
   val timezone: String,
   val title: String?,
@@ -61,7 +62,12 @@ data class StreamSession(
   /** UTC epoch ms of capture offset 0 (device clock; the server corrects skew). */
   val anchorUtcMs: Long,
   val continuesStreamId: String? = null,
+  /** Full-Day: the day this stream records into. */
+  val daySessionId: String? = null,
 )
+
+/** A Full-Day boundary request; [eventId] is reused on resend so the server applies it once. */
+data class SegmentBoundary(val eventId: String, val manual: Boolean, val atOffsetMs: Long)
 
 data class ClientGap(
   val clientGapId: String,
@@ -125,6 +131,9 @@ interface StreamClientListener {
 
   /** The server reported a conversation id (start/resume ack). */
   fun onConversation(streamId: String, conversationId: String) {}
+
+  /** Full-Day: the server opened the next conversation (on its first speech content). */
+  fun onSegmentOpened(streamId: String, conversationId: String, source: String) {}
 }
 
 data class StreamClientConfig(
@@ -234,6 +243,34 @@ class StreamClient(
       syncPause()
     }
 
+  /**
+   * Full-Day boundary at a capture offset: [manual] for "New conversation", otherwise a VAD
+   * silence suggestion. Queued and resent until acknowledged, with a stable event id.
+   */
+  fun requestBoundary(manual: Boolean, atOffsetMs: Long) =
+    scheduler.post {
+      if (phase == Phase.CLOSED || session?.daySessionId == null) return@post
+      val offset = (atOffsetMs - offsetShiftMs).coerceAtLeast(0)
+      val boundary = SegmentBoundary(UUID.randomUUID().toString(), manual, offset)
+      pendingBoundaries[boundary.eventId] = boundary
+      if (phase == Phase.STREAMING) sendBoundary(boundary)
+    }
+
+  private val pendingBoundaries = LinkedHashMap<String, SegmentBoundary>()
+
+  private fun sendBoundary(boundary: SegmentBoundary) {
+    val s = session!!
+    val type = if (boundary.manual) "segment.new" else "segment.suggested"
+    val json =
+      Protocol.controlWithId(
+        type,
+        boundary.eventId,
+        scheduler.nowMs(),
+        mapOf("stream_id" to s.streamId, "at_offset_ms" to boundary.atOffsetMs),
+      )
+    transport?.sendText(json)
+  }
+
   /** Reports or updates a capture gap (idempotent by [ClientGap.clientGapId]). Offsets use the
    * engine's capture clock; they are rebased if a replacement stream re-anchored. */
   fun reportGap(gap: ClientGap) =
@@ -334,12 +371,16 @@ class StreamClient(
     fields["resume"] = resume
     fields["audio_format"] = s.audioFormat
     if (!resume) {
-      fields["mode"] = "specific"
       fields["language"] = s.language
       fields["anchor_utc_ms"] = s.anchorUtcMs
       if (s.continuesStreamId != null) {
+        fields["mode"] = if (s.daySessionId != null) "full_day_hybrid" else "specific"
         fields["continues_stream_id"] = s.continuesStreamId
+      } else if (s.daySessionId != null) {
+        fields["mode"] = "full_day_hybrid"
+        fields["day_session_id"] = s.daySessionId
       } else {
+        fields["mode"] = "specific"
         fields["conversation"] =
           linkedMapOf(
             "id" to s.conversationId,
@@ -378,6 +419,8 @@ class StreamClient(
           )
         )
       is ServerMessage.Warning -> onWarning(message)
+      is ServerMessage.SegmentOpened ->
+        listener.onSegmentOpened(s.streamId, message.conversationId, message.source)
       is ServerMessage.Closed -> onDisconnected(message.reason ?: CloseReason.CONNECTION_LOST)
       ServerMessage.Unknown -> Unit
     }
@@ -397,11 +440,13 @@ class StreamClient(
       closeEvictionGap()
       disconnectReason = GapReason.NETWORK_LOSS
       pendingGaps.values.toList().forEach { sendGap(it) }
+      pendingBoundaries.values.toList().forEach { sendBoundary(it) }
       syncPause()
       maybeSendEnd()
       return
     }
     if (ack.inReplyTo != null) {
+      pendingBoundaries.remove(ack.inReplyTo)
       gapEvents.remove(ack.inReplyTo)?.let { id ->
         // Keep an open gap pending until its end is known and acknowledged.
         val gap = pendingGaps[id]
@@ -516,7 +561,7 @@ class StreamClient(
 
   private fun maybeSendEnd() {
     if (!finishing || phase != Phase.STREAMING || endEventSent) return
-    if (buffer.size > 0 || pendingGaps.isNotEmpty()) return
+    if (buffer.size > 0 || pendingGaps.isNotEmpty() || pendingBoundaries.isNotEmpty()) return
     endEventSent = true
     val s = session!!
     transport?.sendText(Protocol.control("stream.end", scheduler.nowMs(), mapOf("stream_id" to s.streamId)).second)
@@ -609,6 +654,7 @@ class StreamClient(
     // from before the new anchor was never accepted and lies inside the server's expiry gap,
     // which the server closes at this stream's first accepted audio. Nothing is back-filled.
     val shift = latestCaptureEndMs
+    val previousShift = offsetShiftMs
     val replacement =
       old.copy(
         streamId = UUID.randomUUID().toString(),
@@ -617,6 +663,10 @@ class StreamClient(
       )
     offsetShiftMs = shift
     session = replacement
+    // Unacknowledged boundaries carry over to the replacement stream (same event ids, so the
+    // server still applies each once), rebased to its anchor.
+    val rebase = shift - previousShift
+    pendingBoundaries.replaceAll { _, b -> b.copy(atOffsetMs = (b.atOffsetMs - rebase).coerceAtLeast(0)) }
     startSent = false
     startConfirmed = false
     retryAsNewStart = false
@@ -698,6 +748,7 @@ class StreamClient(
     drainTimer?.cancel()
     buffer.clear()
     pendingGaps.clear()
+    pendingBoundaries.clear()
     token = null
   }
 

@@ -426,6 +426,179 @@ class StreamClientTest {
     assertEquals(listOf("hel"), listener.partials)
     assertEquals("m-1", listener.finals.single().messageId)
   }
+
+  // --- Full-Day (Prompt 12) ----------------------------------------------------------------------
+
+  private val daySession = session.copy(conversationId = null, daySessionId = "d-1")
+
+  private fun startDay() {
+    client.start(daySession)
+    scheduler.runUntilIdle()
+  }
+
+  private fun boundaryTexts() = backend.sentText.filter { it.str("type")?.startsWith("segment.") == true }
+
+  @Test
+  fun `full-day start names the day and no conversation`() {
+    startDay()
+    val start = backend.connections[0].texts.first { it.str("type") == "stream.start" }
+    assertEquals("full_day_hybrid", start.str("mode"))
+    assertEquals("d-1", start.str("day_session_id"))
+    assertNull(start["conversation"])
+    assertEquals("d-1", stream().daySessionId)
+  }
+
+  @Test
+  fun `boundaries are sent with stable event ids and acknowledged once`() {
+    startDay()
+    send(3)
+    client.requestBoundary(manual = true, atOffsetMs = 250)
+    client.requestBoundary(manual = false, atOffsetMs = 280)
+    scheduler.runUntilIdle()
+    val sent = boundaryTexts()
+    assertEquals(listOf("segment.new", "segment.suggested"), sent.map { it.str("type") })
+    assertEquals(listOf(250L, 280L), sent.map { it.long("at_offset_ms") })
+    assertTrue(sent.all { it.str("stream_id") == "s-1" })
+    assertEquals(2, stream().boundaries.size)
+  }
+
+  @Test
+  fun `an unacknowledged boundary is resent after reconnect with the same event id`() {
+    startDay()
+    backend.withholdBoundaryAcks = true
+    client.requestBoundary(manual = true, atOffsetMs = 100)
+    scheduler.runUntilIdle()
+    val first = boundaryTexts().single().str("event_id")
+    backend.withholdBoundaryAcks = false
+    backend.current!!.drop()
+    scheduler.advance(5_000)
+    assertEquals(listOf(first, first), backend.boundaryEvents)
+    // Applied once by the server: the resend is a duplicate, not a second boundary.
+    assertEquals(1, stream().boundaries.size)
+    // Acknowledged now, so a further reconnect does not send it again.
+    backend.current!!.drop()
+    scheduler.advance(5_000)
+    assertEquals(2, backend.boundaryEvents.size)
+  }
+
+  @Test
+  fun `a boundary requested while offline is sent on reconnect`() {
+    startDay()
+    backend.offline = true
+    backend.current!!.drop()
+    scheduler.runUntilIdle()
+    client.requestBoundary(manual = false, atOffsetMs = 700)
+    scheduler.runUntilIdle()
+    assertTrue(backend.boundaryEvents.isEmpty())
+    backend.offline = false
+    client.onNetworkAvailable()
+    scheduler.runUntilIdle()
+    assertEquals(1, stream().boundaries.size)
+    assertEquals(700L, boundaryTexts().single().long("at_offset_ms"))
+  }
+
+  @Test
+  fun `stop waits for boundary acknowledgement before ending`() {
+    startDay()
+    backend.withholdBoundaryAcks = true
+    client.requestBoundary(manual = true, atOffsetMs = 100)
+    scheduler.runUntilIdle()
+    var done: TerminalReason? = null
+    client.finish { done = it }
+    scheduler.runUntilIdle()
+    assertNull(done)
+    assertTrue(backend.sentText.none { it.str("type") == "stream.end" })
+    backend.current!!.reply("audio.ack", "in_reply_to" to backend.boundaryEvents.single(), "segment" to "applied")
+    scheduler.runUntilIdle()
+    assertEquals(TerminalReason.ENDED, done)
+  }
+
+  @Test
+  fun `boundaries are ignored in specific mode`() {
+    startConnected()
+    client.requestBoundary(manual = true, atOffsetMs = 100)
+    scheduler.runUntilIdle()
+    assertTrue(boundaryTexts().isEmpty())
+  }
+
+  @Test
+  fun `a pending boundary moves to the replacement stream after expiry, rebased`() {
+    startDay()
+    send(5) // capture up to 500 ms
+    backend.current!!.drop()
+    scheduler.runUntilIdle()
+    stream().status = "expired"
+    backend.offline = true
+    scheduler.advance(1_000)
+    client.requestBoundary(manual = true, atOffsetMs = 450)
+    scheduler.runUntilIdle()
+    backend.offline = false
+    client.onNetworkAvailable()
+    scheduler.advance(1_000)
+    val (_, newId) = listener.replaced.single()
+    val replacement = stream(newId)
+    // The continued stream inherits the day.
+    assertEquals("d-1", replacement.daySessionId)
+    val boundary = boundaryTexts().single()
+    assertEquals(newId, boundary.str("stream_id"))
+    // Offset 450 on the engine clock is before the new anchor (500): clamped to its start.
+    assertEquals(0L, boundary.long("at_offset_ms"))
+  }
+
+  @Test
+  fun `segment opened is forwarded with its conversation and source`() {
+    val opened = mutableListOf<Pair<String, String>>()
+    client =
+      StreamClient(
+        StreamClientConfig(url = "wss://api.test/v1/stream", replayBytes = 64_000),
+        scheduler,
+        { backend.transport() },
+        tokens,
+        object : StreamClientListener by listener {
+          override fun onSegmentOpened(streamId: String, conversationId: String, source: String) {
+            opened.add(conversationId to source)
+          }
+        },
+      )
+    startDay()
+    backend.current!!.reply("segment.opened", "conversation_id" to "c-9", "source" to "manual_segment")
+    scheduler.runUntilIdle()
+    assertEquals(listOf("c-9" to "manual_segment"), opened)
+  }
+}
+
+class SegmentDetectorTest {
+  private fun feed(d: SegmentDetector, from: Long, frames: Int, speech: Boolean): List<Long> =
+    (0 until frames).mapNotNull { i -> d.onFrame(from + i * 20L, 20, speech) }
+
+  @Test
+  fun `silence after speech proposes one boundary where the silence began`() {
+    val d = SegmentDetector(silenceMs = 2_000)
+    assertTrue(feed(d, 0, 50, speech = true).isEmpty())
+    val proposed = feed(d, 1_000, 200, speech = false) // 4 s of silence
+    assertEquals(listOf(1_000L), proposed)
+  }
+
+  @Test
+  fun `silence shorter than the threshold or before any speech proposes nothing`() {
+    val d = SegmentDetector(silenceMs = 2_000)
+    assertTrue(feed(d, 0, 200, speech = false).isEmpty())
+    feed(d, 4_000, 10, speech = true)
+    assertTrue(feed(d, 4_200, 90, speech = false).isEmpty()) // 1.8 s
+    feed(d, 6_000, 10, speech = true)
+    assertEquals(listOf(6_200L), feed(d, 6_200, 100, speech = false))
+  }
+
+  @Test
+  fun `reset discards silence counted before a pause`() {
+    val d = SegmentDetector(silenceMs = 2_000)
+    feed(d, 0, 10, speech = true)
+    feed(d, 200, 90, speech = false) // 1.8 s
+    d.reset()
+    // After the pause the silence count starts again from the next frame.
+    assertTrue(feed(d, 10_000, 90, speech = false).isEmpty())
+    assertEquals(listOf(10_000L), feed(d, 11_800, 20, speech = false))
+  }
 }
 
 class ProtocolTest {

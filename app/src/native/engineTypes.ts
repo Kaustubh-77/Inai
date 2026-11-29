@@ -17,6 +17,9 @@ export type PermissionState = 'granted' | 'denied' | 'blocked' | 'undetermined';
 
 export type RecordingMode = 'specific' | 'full_day_hybrid';
 
+/** What opened a Full-Day conversation: a VAD silence boundary or the user's New conversation. */
+export type SegmentSource = 'auto_segment' | 'manual_segment';
+
 export interface PlatformCapabilities {
   platform: 'android' | 'ios';
   osVersion: string;
@@ -46,7 +49,10 @@ export interface StartCaptureParams {
   mode: RecordingMode;
   /** Client-generated stream id (UUID). */
   streamId: string;
-  conversationId: string;
+  /** Specific Conversation: the conversation to record into. Omitted in Full-Day mode. */
+  conversationId?: string;
+  /** Full-Day: the day from POST /v1/day-sessions; the server creates its conversations. */
+  daySessionId?: string;
   language: AppLanguageCode;
   localDate: string;
   timezone: string;
@@ -109,7 +115,13 @@ export type StreamEvent =
       endedAt: string;
       timestampSource: TimestampSource;
     }
-  | { type: 'segment.opened'; streamId: string; conversationId: string }
+  | {
+      /** Full-Day: the server opened the next conversation on its first speech. */
+      type: 'segment.opened';
+      streamId: string;
+      conversationId: string;
+      source: SegmentSource;
+    }
   | { type: 'stream.warning'; streamId: string; code: string }
   | {
       type: 'gap.opened';

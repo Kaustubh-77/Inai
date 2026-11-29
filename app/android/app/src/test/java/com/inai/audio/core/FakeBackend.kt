@@ -51,6 +51,9 @@ class FakeStream(val id: String) {
   var anchorUtcMs = 0L
   var continues: String? = null
   val gaps = LinkedHashMap<String, Map<String, Any?>>()
+  var daySessionId: String? = null
+  /** Boundary event ids applied once each (server de-duplicates by client_event_id). */
+  val boundaries = LinkedHashMap<String, Map<String, Any?>>()
 }
 
 /**
@@ -73,6 +76,10 @@ class FakeBackend(private val scheduler: FakeScheduler) {
   var lastGapEventId: String? = null
   /** Server responses to make on start: null = normal. */
   var rejectStartWith: String? = null
+  /** Set to delay acknowledgement of segment boundaries. */
+  var withholdBoundaryAcks = false
+  /** Boundary event ids across all streams, in arrival order (duplicates included). */
+  val boundaryEvents = mutableListOf<String>()
 
   fun transport(): Transport = Connection().also { connections.add(it) }
 
@@ -188,6 +195,14 @@ class FakeBackend(private val scheduler: FakeScheduler) {
           lastGapEventId = m.str("event_id")
           if (!withholdGapAcks) reply("audio.ack", "in_reply_to" to m.str("event_id"))
         }
+        "segment.new", "segment.suggested" -> {
+          val s = stream!!
+          val id = m.str("event_id")!!
+          boundaryEvents.add(id)
+          val outcome = if (s.daySessionId == null) "not_full_day" else if (findBoundary(id)) "duplicate" else "applied"
+          if (outcome == "applied") s.boundaries[id] = m
+          if (!withholdBoundaryAcks) reply("audio.ack", "in_reply_to" to id, "segment" to outcome)
+        }
         "stream.end" -> {
           stream!!.status = "ended"
           reply("stream.closed", "code" to "stream_ended")
@@ -196,6 +211,8 @@ class FakeBackend(private val scheduler: FakeScheduler) {
         }
       }
     }
+
+    private fun findBoundary(id: String): Boolean = streams.values.any { it.boundaries.containsKey(id) }
 
     private fun start(m: Map<String, Any?>) {
       if (!authed) return serverClose(CloseReason.AUTH_FAILED)
@@ -225,6 +242,7 @@ class FakeBackend(private val scheduler: FakeScheduler) {
       val s = FakeStream(id).apply {
         anchorUtcMs = m.long("anchor_utc_ms")!!
         continues = cont
+        daySessionId = m.str("day_session_id") ?: cont?.let { streams[it]?.daySessionId }
       }
       streams[id] = s
       stream = s

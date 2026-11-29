@@ -31,6 +31,7 @@ import com.inai.audio.core.EngineStatus
 import com.inai.audio.core.GapReason
 import com.inai.audio.core.InterruptionReason
 import com.inai.audio.core.RecordingMode
+import com.inai.audio.core.SegmentDetector
 import com.inai.audio.core.StartParams
 import com.inai.audio.core.StreamClient
 import com.inai.audio.core.StreamClientConfig
@@ -204,6 +205,7 @@ class AudioEngine private constructor(private val context: Context) {
               language = newParams.language,
               audioFormat = cfg.format.id,
               anchorUtcMs = anchorUtcMs,
+              daySessionId = newParams.daySessionId,
             )
           )
           network.start()
@@ -332,8 +334,14 @@ class AudioEngine private constructor(private val context: Context) {
 
   fun requestNewConversation(done: (Throwable?) -> Unit) =
     engineThread.execute {
-      // `segment.new` is not part of protocol schema 1 yet (Full-Day, Prompt 12).
-      done(UnsupportedOperationException("not_supported_yet"))
+      if (params?.mode != RecordingMode.FULL_DAY_HYBRID || !machine.isRunning) {
+        done(IllegalStateException("not_full_day_recording"))
+        return@execute
+      }
+      // Manual boundary at the current capture position; the server opens the next
+      // conversation on the next speech (no empty conversations).
+      client?.requestBoundary(manual = true, atOffsetMs = captureOffsetNow())
+      done(null)
     }
 
   // --- stream client events (arrive on the transport scheduler) ---------------------------------
@@ -393,6 +401,12 @@ class AudioEngine private constructor(private val context: Context) {
     override fun onConversation(streamId: String, conversationId: String) =
       engineThread.execute {
         if (status.conversationId != conversationId) publish(status.copy(conversationId = conversationId))
+      }
+
+    override fun onSegmentOpened(streamId: String, conversationId: String, source: String) =
+      engineThread.execute {
+        publish(status.copy(conversationId = conversationId))
+        emit(EngineEvent.SegmentOpened(streamId, conversationId, source))
       }
   }
 
@@ -457,11 +471,14 @@ class AudioEngine private constructor(private val context: Context) {
         gated = current.mode == RecordingMode.FULL_DAY_HYBRID,
         preRollMs = cfg.preRollMs,
       ) { chunk -> stream?.enqueue(chunk) }
+    // Full-Day boundaries come from VAD over every frame (before gating). A fresh detector per
+    // recorder means silence across a pause or interruption never proposes a boundary.
+    val segments = if (current.mode == RecordingMode.FULL_DAY_HYBRID) SegmentDetector() else null
     // Offsets continue on the monotonic clock across pauses, so pauses map to real time.
     val segmentBaseMs = captureOffsetNow()
     capturing = true
     captureThread =
-      Thread({ captureLoop(record, vad, chunker, frameSamples, rate, segmentBaseMs) }, "inai-capture")
+      Thread({ captureLoop(record, vad, chunker, segments, frameSamples, rate, segmentBaseMs) }, "inai-capture")
         .apply {
           priority = Thread.MAX_PRIORITY
           start()
@@ -473,6 +490,7 @@ class AudioEngine private constructor(private val context: Context) {
     record: AudioRecord,
     vad: VoiceActivityDetector,
     chunker: Chunker,
+    segments: SegmentDetector?,
     frameSamples: Int,
     rate: Int,
     segmentBaseMs: Long,
@@ -493,6 +511,16 @@ class AudioEngine private constructor(private val context: Context) {
       samplesRead += n
       val speech = vad.process(frame, n, n * 1000 / rate)
       chunker.addFrame(frame, n, offsetMs, speech)
+      if (segments != null) {
+        if (status.captureState != CaptureState.CAPTURING) {
+          // Silenced by the OS: that silence is a capture gap, not a conversation pause.
+          segments.reset()
+        } else {
+          segments.onFrame(offsetMs, n * 1000 / rate, speech)?.let { at ->
+            client?.requestBoundary(manual = false, atOffsetMs = at)
+          }
+        }
+      }
       val now = SystemClock.elapsedRealtime()
       if (now - lastMarker > MARKER_INTERVAL_MS) {
         lastMarker = now

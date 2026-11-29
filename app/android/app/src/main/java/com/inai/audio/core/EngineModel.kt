@@ -59,11 +59,14 @@ enum class RecordingMode(val wire: String) {
 data class StartParams(
   val mode: RecordingMode,
   val streamId: String,
-  val conversationId: String,
+  /** Specific Conversation only; Full-Day segments are created by the server. */
+  val conversationId: String?,
   val language: String,
   val localDate: String,
   val timezone: String,
   val title: String?,
+  /** Full-Day only: the day created with POST /v1/day-sessions. */
+  val daySessionId: String? = null,
 )
 
 data class EngineStatus(
@@ -149,5 +152,17 @@ sealed class EngineEvent {
   /** The engine needs a fresh Firebase ID token; JS answers with `updateAuthToken`. */
   data object TokenRequired : EngineEvent() {
     override fun toMap() = mapOf("type" to "auth.token_required")
+  }
+
+  /** Full-Day: the server opened the next conversation of the day. */
+  data class SegmentOpened(val streamId: String, val conversationId: String, val source: String) :
+    EngineEvent() {
+    override fun toMap() =
+      mapOf(
+        "type" to "segment.opened",
+        "streamId" to streamId,
+        "conversationId" to conversationId,
+        "source" to source,
+      )
   }
 }

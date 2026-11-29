@@ -224,3 +224,29 @@ describe('theme contrast', () => {
     ).toBeGreaterThanOrEqual(7);
   });
 });
+
+describe('segment.opened', () => {
+  it('parses the source and defaults unknown sources to automatic', () => {
+    expect(
+      parseStreamEvent({
+        type: 'segment.opened',
+        streamId: 's',
+        conversationId: 'c',
+        source: 'manual_segment',
+      }),
+    ).toEqual({
+      type: 'segment.opened',
+      streamId: 's',
+      conversationId: 'c',
+      source: 'manual_segment',
+    });
+    expect(
+      parseStreamEvent({
+        type: 'segment.opened',
+        streamId: 's',
+        conversationId: 'c',
+        source: 'other',
+      }),
+    ).toMatchObject({ source: 'auto_segment' });
+  });
+});

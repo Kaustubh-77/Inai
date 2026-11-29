@@ -669,6 +669,15 @@ async def _consume(services: Services, runtime: StreamRuntime, current: Provider
         log.warning("asr_session_failed code=%s", exc.code)
         await _provider_failed(services, runtime, current)
         return
+    except Exception:
+        # A bug or database failure while persisting must not silently stop transcription:
+        # drop this provider session, record the unfinalised audio as a gap (never invent text)
+        # and let the next speech open a fresh session.
+        log.exception("final_processing_failed")
+        with contextlib.suppress(Exception):
+            await current.asr.abort()
+        await _provider_failed(services, runtime, current)
+        return
     # The provider ended the session itself (for example an inactivity close). It is not a
     # failure: forget it so the next speech chunk opens a fresh session instead of being sent
     # to a closed one.

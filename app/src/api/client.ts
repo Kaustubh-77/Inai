@@ -19,6 +19,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     readonly title: string,
+    /** Extra problem-details members (for example the open day's id on day_already_open). */
+    readonly extra: Readonly<Record<string, unknown>> = {},
   ) {
     super(code);
     this.name = 'ApiError';
@@ -51,6 +53,26 @@ export interface NewConversation {
   local_date: string;
   timezone: string;
   title?: string;
+}
+
+export type DayStatus = 'active' | 'paused' | 'interrupted' | 'completed';
+
+export interface DaySession {
+  id: string;
+  local_date: string;
+  timezone: string;
+  status: DayStatus;
+  started_at: string | null;
+  ended_at: string | null;
+}
+
+export interface DaySessionDetail extends DaySession {
+  conversations: Array<
+    ConversationSummary & {
+      segment_order: number | null;
+      message_count: number;
+    }
+  >;
 }
 
 export interface ApiClientOptions {
@@ -122,11 +144,12 @@ export class ApiClient {
     if (!response.ok) {
       let code = 'http_error';
       let title = `HTTP ${response.status}`;
+      let extra: Record<string, unknown> = {};
       try {
-        const problem = (await response.json()) as {
-          code?: unknown;
-          title?: unknown;
-        };
+        const problem = (await response.json()) as Record<string, unknown>;
+        if (problem && typeof problem === 'object') {
+          extra = problem;
+        }
         if (typeof problem.code === 'string') {
           code = problem.code;
         }
@@ -136,7 +159,7 @@ export class ApiClient {
       } catch {
         // Non-JSON error body: keep the generic code.
       }
-      throw new ApiError(response.status, code, title);
+      throw new ApiError(response.status, code, title, extra);
     }
     return (await response.json()) as T;
   }
@@ -165,6 +188,52 @@ export class ApiClient {
       )}&to=${encodeURIComponent(to)}`,
     );
     return groupHistory(result.days);
+  }
+
+  createDay(input: {
+    id: string;
+    local_date: string;
+    timezone: string;
+  }): Promise<DaySession> {
+    return this.request('POST', '/v1/day-sessions', input, uuid());
+  }
+
+  /**
+   * Starts a day, or returns the day that is already open (at most one per user), so an
+   * interrupted day continues instead of failing.
+   */
+  async openDay(input: {
+    id: string;
+    local_date: string;
+    timezone: string;
+  }): Promise<{ dayId: string; resumed: boolean }> {
+    try {
+      const day = await this.createDay(input);
+      return { dayId: day.id, resumed: false };
+    } catch (e) {
+      const open = e instanceof ApiError ? e.extra.day_session_id : undefined;
+      if (
+        e instanceof ApiError &&
+        e.code === 'day_already_open' &&
+        typeof open === 'string'
+      ) {
+        return { dayId: open, resumed: true };
+      }
+      throw e;
+    }
+  }
+
+  day(id: string): Promise<DaySessionDetail> {
+    return this.request('GET', `/v1/day-sessions/${encodeURIComponent(id)}`);
+  }
+
+  endDay(id: string): Promise<DaySession> {
+    return this.request(
+      'POST',
+      `/v1/day-sessions/${encodeURIComponent(id)}/end`,
+      undefined,
+      uuid(),
+    );
   }
 
   async activeStream(): Promise<ActiveStream | null> {

@@ -48,13 +48,18 @@ object Protocol {
   /** Envelope for a client control message. Returns (eventId, json). */
   fun control(type: String, nowMs: Long, fields: Map<String, Any?>): Pair<String, String> {
     val eventId = UUID.randomUUID().toString()
+    return eventId to controlWithId(type, eventId, nowMs, fields)
+  }
+
+  /** Same as [control] with a caller-chosen event id (stable across resends). */
+  fun controlWithId(type: String, eventId: String, nowMs: Long, fields: Map<String, Any?>): String {
     val body = LinkedHashMap<String, Any?>()
     body["schema_version"] = SCHEMA_VERSION
     body["event_id"] = eventId
     body["type"] = type
     body["sent_at"] = isoUtc(nowMs)
     body.putAll(fields)
-    return eventId to Json.encode(body)
+    return Json.encode(body)
   }
 
   fun encodeChunkFrame(streamId: String, chunk: AudioChunk): ByteArray {
@@ -132,6 +137,8 @@ sealed class ServerMessage {
 
   data class Warning(val code: String, val expectedSeq: Long?) : ServerMessage()
 
+  data class SegmentOpened(val conversationId: String, val source: String) : ServerMessage()
+
   data class Closed(val reason: CloseReason?, val rawCode: String?) : ServerMessage()
 
   data object Unknown : ServerMessage()
@@ -165,6 +172,9 @@ sealed class ServerMessage {
           }
         }
         "stream.warning" -> m.str("code")?.let { Warning(it, m.long("expected_seq")) } ?: Unknown
+        "segment.opened" ->
+          m.str("conversation_id")?.let { SegmentOpened(it, m.str("source") ?: "auto_segment") }
+            ?: Unknown
         "stream.closed" -> Closed(CloseReason.fromWire(m.str("code")), m.str("code"))
         else -> Unknown
       }

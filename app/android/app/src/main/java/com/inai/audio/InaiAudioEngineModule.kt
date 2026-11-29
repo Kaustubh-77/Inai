@@ -159,10 +159,19 @@ class InaiAudioEngineModule(private val reactContext: ReactApplicationContext) :
     val language = params.stringOrNull("language")
     val localDate = params.stringOrNull("localDate")
     val timezone = params.stringOrNull("timezone")
+    val daySessionId = params.stringOrNull("daySessionId")
+    // Specific Conversation names its conversation; Full-Day names its day and the server
+    // creates the day's conversations lazily.
+    val target =
+      when (mode) {
+        RecordingMode.SPECIFIC -> conversationId != null && daySessionId == null
+        RecordingMode.FULL_DAY_HYBRID -> daySessionId != null && conversationId == null
+        null -> false
+      }
     if (
       mode == null ||
+        !target ||
         streamId == null ||
-        conversationId == null ||
         language == null ||
         localDate == null ||
         timezone == null
@@ -184,6 +193,7 @@ class InaiAudioEngineModule(private val reactContext: ReactApplicationContext) :
         localDate,
         timezone,
         params.stringOrNull("title"),
+        daySessionId,
       )
     engine.start(start, promise.completer())
   }

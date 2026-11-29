@@ -36,18 +36,30 @@ const LANGUAGES = {
   audio_formats: ['fake/any'],
 };
 
-function services(engine: FakeAudioEngine): Services {
-  const fetchImpl = jest.fn().mockResolvedValue({
-    ok: true,
-    status: 200,
-    json: () => Promise.resolve(LANGUAGES),
+type Reply = { status: number; body: unknown };
+
+function services(
+  engine: FakeAudioEngine,
+  route: (method: string, url: string, body: unknown) => Reply | null = () =>
+    null,
+): Services {
+  const fetchImpl = jest.fn(async (url: string, init: RequestInit) => {
+    const method = init.method ?? 'GET';
+    const body =
+      typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+    const reply = route(method, url, body) ?? { status: 200, body: LANGUAGES };
+    return {
+      ok: reply.status < 400,
+      status: reply.status,
+      json: () => Promise.resolve(reply.body),
+    };
   });
   return {
     auth: new UnconfiguredAuthService(),
     api: new ApiClient({
       baseUrl: 'https://api.test',
       getToken: async () => 't',
-      fetchImpl,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
     }),
     engine,
     streamUrl: 'wss://api.test/v1/stream',
@@ -59,17 +71,19 @@ const navigate = jest.fn();
 async function renderRecording(
   engine: FakeAudioEngine,
   prefs: Partial<Preferences> = {},
+  mode: 'specific' | 'full_day_hybrid' = 'specific',
+  svc: Services = services(engine),
 ) {
   let renderer!: ReactTestRenderer.ReactTestRenderer;
   await act(async () => {
     renderer = ReactTestRenderer.create(
       <AppProvider
-        services={services(engine)}
+        services={svc}
         initialPreferences={{ language: 'en', ...prefs }}
       >
         <RecordingScreen
           navigation={{ navigate } as never}
-          route={{ key: 'r', name: 'Recording', params: { mode: 'specific' } }}
+          route={{ key: 'r', name: 'Recording', params: { mode } }}
         />
       </AppProvider>,
     );
@@ -241,5 +255,132 @@ describe('RecordingScreen', () => {
     expect(byTestId(r.root, 'recording-stop').length).toBeGreaterThan(0);
     await press(r.root, 'recording-stop');
     expect(engine.calls).toContain('stop');
+  });
+});
+
+describe('RecordingScreen Full-Day', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  function dayRoutes(calls: string[], openDay: string | null = null) {
+    return (method: string, url: string): Reply | null => {
+      const path = url.replace('https://api.test', '');
+      if (path === '/v1/languages') {
+        return null;
+      }
+      calls.push(`${method} ${path}`);
+      if (method === 'POST' && path === '/v1/day-sessions') {
+        return openDay
+          ? {
+              status: 409,
+              body: {
+                code: 'day_already_open',
+                title: 'A day is already open',
+                day_session_id: openDay,
+                status: 'interrupted',
+              },
+            }
+          : { status: 201, body: { id: 'day-new', status: 'active' } };
+      }
+      if (method === 'POST' && path.endsWith('/end')) {
+        return { status: 200, body: { id: 'x', status: 'completed' } };
+      }
+      return { status: 404, body: { code: 'not_found' } };
+    };
+  }
+
+  it('creates the day, then streams into it without a conversation id', async () => {
+    const engine = new FakeAudioEngine();
+    const calls: string[] = [];
+    const r = await renderRecording(
+      engine,
+      {},
+      'full_day_hybrid',
+      services(engine, dayRoutes(calls)),
+    );
+    expect(texts(r.root)).toContain('Start my day');
+    await press(r.root, 'recording-start');
+    expect(calls).toEqual(['POST /v1/day-sessions']);
+    expect(engine.started).toHaveLength(1);
+    expect(engine.started[0]).toMatchObject({
+      mode: 'full_day_hybrid',
+      daySessionId: 'day-new',
+    });
+    expect(engine.started[0].conversationId).toBeUndefined();
+  });
+
+  it('continues an already open day instead of failing', async () => {
+    const engine = new FakeAudioEngine();
+    const calls: string[] = [];
+    const r = await renderRecording(
+      engine,
+      {},
+      'full_day_hybrid',
+      services(engine, dayRoutes(calls, 'day-open')),
+    );
+    await press(r.root, 'recording-start');
+    expect(engine.started[0]).toMatchObject({ daySessionId: 'day-open' });
+    expect(texts(r.root)).toContain('Continuing the day you already started.');
+  });
+
+  it('does not start capture when the day cannot be created', async () => {
+    const engine = new FakeAudioEngine();
+    const r = await renderRecording(
+      engine,
+      {},
+      'full_day_hybrid',
+      services(engine, () => ({ status: 500, body: { code: 'server_error' } })),
+    );
+    await press(r.root, 'recording-start');
+    expect(engine.started).toHaveLength(0);
+  });
+
+  it('shows segment markers, sends New conversation and ends the day on stop', async () => {
+    const engine = new FakeAudioEngine();
+    const calls: string[] = [];
+    const r = await renderRecording(
+      engine,
+      {},
+      'full_day_hybrid',
+      services(engine, dayRoutes(calls)),
+    );
+    await press(r.root, 'recording-start');
+    const streamId = engine.status.streamId ?? '';
+    await act(async () => {
+      engine.emitStream({
+        type: 'segment.opened',
+        streamId,
+        conversationId: 'c1',
+        source: 'auto_segment',
+      });
+    });
+    await press(r.root, 'recording-new-conversation');
+    expect(engine.calls).toContain('newConversation');
+    await act(async () => {
+      engine.emitStream({
+        type: 'segment.opened',
+        streamId,
+        conversationId: 'c2',
+        source: 'manual_segment',
+      });
+      // A repeated event for the same conversation adds no second marker.
+      engine.emitStream({
+        type: 'segment.opened',
+        streamId,
+        conversationId: 'c2',
+        source: 'manual_segment',
+      });
+    });
+    const markers = byTestId(r.root, 'segment-marker').filter(
+      n => (n.type as unknown) === 'View',
+    );
+    expect(markers.map(m => m.props.accessibilityLabel)).toEqual([
+      'Conversation started',
+      'New conversation',
+    ]);
+    await press(r.root, 'recording-stop');
+    expect(engine.calls).toContain('stop');
+    expect(calls).toContain('POST /v1/day-sessions/day-new/end');
+    await press(r.root, 'recording-view-day');
+    expect(navigate).toHaveBeenCalledWith('History');
   });
 });

@@ -7,6 +7,7 @@ import {
   isActivePhase,
   isAlertPhase,
   interruptionKey,
+  timelineKey,
   type TimelineItem,
 } from '../domain/recording';
 import type { Language } from '../domain/types';
@@ -16,7 +17,12 @@ import type { RootStackParamList } from '../navigation/types';
 import { useApp } from '../state/AppContext';
 import { useAsync } from '../state/useAsync';
 import { useRecording } from '../state/useRecording';
-import { FinalCaption, GapMarker, PartialCaption } from '../ui/captions';
+import {
+  FinalCaption,
+  GapMarker,
+  PartialCaption,
+  SegmentMarker,
+} from '../ui/captions';
 import {
   Banner,
   Body,
@@ -87,6 +93,10 @@ export function RecordingScreen({
   const { engine } = services;
   const [permission, setPermission] = useState<PermissionState | null>(null);
   const [haptics, setHaptics] = useState(false);
+  // Full-Day: the day being recorded (memory only; the server owns the day's state).
+  const [dayId, setDayId] = useState<string | null>(null);
+  const [dayContinued, setDayContinued] = useState(false);
+  const [dayError, setDayError] = useState(false);
   const [languages] = useAsync(() => services.api.languages(), [services.api]);
   const recording = useRecording(engine, {
     announceFinals: prefs.announceFinals,
@@ -128,6 +138,31 @@ export function RecordingScreen({
     if (token) {
       await engine.updateAuthToken(token);
     }
+    if (mode === 'full_day_hybrid') {
+      // One open day per user: an interrupted or paused day continues instead of a second one.
+      let opened: { dayId: string; resumed: boolean };
+      try {
+        opened = await services.api.openDay({
+          id: newId(),
+          local_date: localDate,
+          timezone,
+        });
+      } catch {
+        setDayError(true);
+        return;
+      }
+      setDayId(opened.dayId);
+      setDayContinued(opened.resumed);
+      await recording.start({
+        mode,
+        streamId: newId(),
+        daySessionId: opened.dayId,
+        language: language.code,
+        localDate,
+        timezone,
+      });
+      return;
+    }
     await recording.start({
       mode,
       streamId: newId(),
@@ -136,6 +171,15 @@ export function RecordingScreen({
       localDate,
       timezone,
     });
+  };
+
+  const stop = async () => {
+    await recording.stop();
+    if (mode === 'full_day_hybrid' && dayId) {
+      // Ending the stream completes the day on the server; End Day also covers a stop the
+      // server did not confirm. Best effort: an offline failure leaves the day for later.
+      await services.api.endDay(dayId).catch(() => undefined);
+    }
   };
 
   if (!engine.available) {
@@ -209,10 +253,20 @@ export function RecordingScreen({
             tone="danger"
           />
         ) : null}
-        {recording.error ? (
+        {recording.error || dayError ? (
           <Banner message={t('common.error')} tone="danger" />
         ) : null}
-        {view.phase === 'stopped' && view.engine.conversationId ? (
+        {view.phase === 'stopped' && mode === 'full_day_hybrid' && dayId ? (
+          <Button
+            label={t('recording.viewDay')}
+            kind="secondary"
+            onPress={() => navigation.navigate('History')}
+            testID="recording-view-day"
+          />
+        ) : null}
+        {view.phase === 'stopped' &&
+        mode === 'specific' &&
+        view.engine.conversationId ? (
           <Button
             label={t('recording.viewTranscript')}
             kind="secondary"
@@ -225,10 +279,17 @@ export function RecordingScreen({
           />
         ) : null}
         <Button
-          label={t('home.startConversation')}
+          label={
+            mode === 'full_day_hybrid'
+              ? t('home.startDay')
+              : t('home.startConversation')
+          }
           large
           disabled={!language || !audioFormat || recording.busy}
-          onPress={() => void start()}
+          onPress={() => {
+            setDayError(false);
+            void start();
+          }}
           testID="recording-start"
         />
       </Screen>
@@ -244,8 +305,10 @@ export function RecordingScreen({
         startedAt={item.item.startedAt}
         timestampSource={item.item.timestampSource}
       />
-    ) : (
+    ) : item.kind === 'gap' ? (
       <GapMarker gap={item.item} />
+    ) : (
+      <SegmentMarker segment={item.item} />
     );
 
   return (
@@ -277,6 +340,7 @@ export function RecordingScreen({
       {view.engine.resumeRequiresUserAction && view.phase === 'interrupted' ? (
         <Body>{t('recording.resumeNeedsYou')}</Body>
       ) : null}
+      {dayContinued ? <Body muted>{t('recording.dayContinued')}</Body> : null}
       {view.warning ? (
         <Banner
           message={tDynamic(`warning.${view.warning}`, 'warning.generic')}
@@ -304,10 +368,14 @@ export function RecordingScreen({
           />
         )}
         <Button
-          label={t('recording.stop')}
+          label={
+            mode === 'full_day_hybrid'
+              ? t('recording.endDay')
+              : t('recording.stop')
+          }
           large
           kind="danger"
-          onPress={() => void recording.stop()}
+          onPress={() => void stop()}
           disabled={recording.busy || view.phase === 'stopping'}
           style={styles.control}
           testID="recording-stop"
@@ -325,9 +393,7 @@ export function RecordingScreen({
       <FlatList
         style={styles.fill}
         data={view.timeline}
-        keyExtractor={item =>
-          item.kind === 'final' ? item.item.messageId : item.item.clientGapId
-        }
+        keyExtractor={timelineKey}
         renderItem={renderItem}
         ListEmptyComponent={
           view.partial ? undefined : <Body muted>{t('recording.waiting')}</Body>

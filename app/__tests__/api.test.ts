@@ -102,3 +102,73 @@ describe('groupHistory', () => {
     expect(groups[0].conversations).toHaveLength(1);
   });
 });
+
+describe('ApiClient day sessions', () => {
+  it('opens a new day with an idempotency key', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValue(jsonResponse(201, { id: 'd-1', status: 'active' }));
+    const api = new ApiClient({
+      baseUrl: 'https://api.test',
+      getToken: async () => 't',
+      fetchImpl,
+    });
+    const day = {
+      id: 'd-1',
+      local_date: '2026-11-26',
+      timezone: 'Asia/Kolkata',
+    };
+    await expect(api.openDay(day)).resolves.toEqual({
+      dayId: 'd-1',
+      resumed: false,
+    });
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('https://api.test/v1/day-sessions');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual(day);
+    expect(init.headers['Idempotency-Key']).toBeTruthy();
+  });
+
+  it('continues the open day on day_already_open and rethrows other errors', async () => {
+    const open = jest.fn().mockResolvedValue(
+      jsonResponse(409, {
+        code: 'day_already_open',
+        title: 'A day is already open',
+        day_session_id: 'd-open',
+      }),
+    );
+    const api = new ApiClient({
+      baseUrl: 'https://api.test',
+      getToken: async () => 't',
+      fetchImpl: open,
+    });
+    const day = { id: 'd-2', local_date: '2026-11-26', timezone: 'UTC' };
+    await expect(api.openDay(day)).resolves.toEqual({
+      dayId: 'd-open',
+      resumed: true,
+    });
+    const conflict = new ApiClient({
+      baseUrl: 'https://api.test',
+      getToken: async () => 't',
+      fetchImpl: jest
+        .fn()
+        .mockResolvedValue(jsonResponse(409, { code: 'id_conflict' })),
+    });
+    await expect(conflict.openDay(day)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('ends a day', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValue(jsonResponse(200, { id: 'd-1', status: 'completed' }));
+    const api = new ApiClient({
+      baseUrl: 'https://api.test',
+      getToken: async () => 't',
+      fetchImpl,
+    });
+    await api.endDay('d-1');
+    expect(fetchImpl.mock.calls[0][0]).toBe(
+      'https://api.test/v1/day-sessions/d-1/end',
+    );
+  });
+});

@@ -181,9 +181,16 @@ export function parseStreamEvent(value: unknown): StreamEvent | null {
     }
     case 'segment.opened': {
       const conversationId = str(value, 'conversationId');
+      const source = str(value, 'source');
       return conversationId === null
         ? null
-        : { type, streamId, conversationId };
+        : {
+            type,
+            streamId,
+            conversationId,
+            source:
+              source === 'manual_segment' ? 'manual_segment' : 'auto_segment',
+          };
     }
     case 'stream.warning': {
       const code = str(value, 'code');

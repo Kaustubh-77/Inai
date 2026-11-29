@@ -69,7 +69,7 @@ export class FakeAudioEngine implements NativeAudioEngine {
       captureState: 'capturing',
       connectivity: 'connected',
       streamId: params.streamId,
-      conversationId: params.conversationId,
+      conversationId: params.conversationId ?? null,
       mode: params.mode,
     });
     return Promise.resolve();

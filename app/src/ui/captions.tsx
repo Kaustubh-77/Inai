@@ -7,7 +7,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import type { LiveGap } from '../domain/recording';
+import type { LiveGap, LiveSegment } from '../domain/recording';
 import { isApproximateTiming, type TimestampSource } from '../domain/types';
 import { t, tDynamic } from '../i18n/strings';
 import { useApp } from '../state/AppContext';
@@ -140,7 +140,38 @@ export function GapMarker({
   );
 }
 
+/** Full-Day: a visible divider where the next conversation of the day begins. */
+export function SegmentMarker({
+  segment,
+}: {
+  segment: Pick<LiveSegment, 'source' | 'first'>;
+}): React.JSX.Element {
+  const { palette } = useApp();
+  const label = segment.first
+    ? t('segment.first')
+    : segment.source === 'manual_segment'
+    ? t('segment.manual')
+    : t('segment.auto');
+  return (
+    <View
+      style={[styles.segment, { borderColor: palette.border }]}
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel={label}
+      testID="segment-marker"
+    >
+      <Text style={[styles.segmentText, { color: palette.text }]}>
+        {'\u2014 '}
+        {label}
+        {' \u2014'}
+      </Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  segment: { borderTopWidth: 2, marginTop: 12, paddingTop: 8 },
+  segmentText: { fontSize: 16, fontWeight: '800', textAlign: 'center' },
   item: { paddingVertical: 8, gap: 2 },
   partial: { borderLeftWidth: 4, borderStyle: 'dashed', paddingLeft: 10 },
   italic: { fontStyle: 'italic' },

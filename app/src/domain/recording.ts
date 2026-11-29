@@ -7,6 +7,7 @@
 import type {
   EngineStatus,
   InterruptionReason,
+  SegmentSource,
   StreamEvent,
 } from '../native/engineTypes';
 import { IDLE_STATUS } from '../native/engineTypes';
@@ -28,9 +29,30 @@ export interface LiveGap {
   endedAt: string | null;
 }
 
+/** Full-Day: where the server opened the next conversation of the day. */
+export interface LiveSegment {
+  conversationId: string;
+  source: SegmentSource;
+  /** The first conversation of this recording (no boundary before it). */
+  first: boolean;
+}
+
 export type TimelineItem =
   | { kind: 'final'; item: LiveFinal }
-  | { kind: 'gap'; item: LiveGap };
+  | { kind: 'gap'; item: LiveGap }
+  | { kind: 'segment'; item: LiveSegment };
+
+/** Stable list key for a timeline item. */
+export function timelineKey(item: TimelineItem): string {
+  switch (item.kind) {
+    case 'final':
+      return `final:${item.item.messageId}`;
+    case 'gap':
+      return `gap:${item.item.clientGapId}`;
+    case 'segment':
+      return `segment:${item.item.conversationId}`;
+  }
+}
 
 export type RecordingPhase =
   | 'idle'
@@ -213,8 +235,27 @@ function applyStreamEvent(
       };
     case 'stream.warning':
       return { ...view, warning: event.code, alertSeq: view.alertSeq + 1 };
-    case 'segment.opened':
-      return view;
+    case 'segment.opened': {
+      const segments = view.timeline.filter(t => t.kind === 'segment');
+      if (
+        segments.some(
+          t =>
+            t.kind === 'segment' &&
+            t.item.conversationId === event.conversationId,
+        )
+      ) {
+        return view;
+      }
+      const item: LiveSegment = {
+        conversationId: event.conversationId,
+        source: event.source,
+        first: segments.length === 0,
+      };
+      return {
+        ...view,
+        timeline: bounded([...view.timeline, { kind: 'segment', item }]),
+      };
+    }
   }
 }
 

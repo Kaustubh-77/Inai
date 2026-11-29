@@ -43,7 +43,21 @@ def main() -> int:
                 if problem is not None:
                     text = (problem.get("message") or problem.text or "").strip()
                     lines = [line for line in text.splitlines() if line.strip()][:3]
-                    failures.append(f"{name} -> {' | '.join(lines)[:600]}")
+                    # Server-side errors logged during the test (junit_logging), last few only.
+                    captured = "\n".join(
+                        (node.text or "")
+                        for node in (case.find("system-out"), case.find("system-err"))
+                        if node is not None
+                    )
+                    errors = [
+                        line.strip()[:200]
+                        for line in captured.splitlines()
+                        if "Error" in line or "Exception" in line
+                    ][-3:]
+                    detail = " | ".join(lines)[:600]
+                    if errors:
+                        detail += " || server: " + " | ".join(errors)
+                    failures.append(f"{name} -> {detail}")
                 elif case.find("skipped") is not None:
                     skipped.append(name)
     summary = ", ".join(f"{k}={v}" for k, v in totals.items())

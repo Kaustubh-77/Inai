@@ -79,6 +79,12 @@ const en = {
   'recording.language': 'Language',
   'recording.languageActive': 'Captions in {language}',
   'recording.viewTranscript': 'View saved transcript',
+  'recording.viewDay': 'View this day',
+  'recording.endDay': 'End day',
+  'recording.dayContinued': 'Continuing the day you already started.',
+  'segment.auto': 'New conversation (after a pause)',
+  'segment.manual': 'New conversation',
+  'segment.first': 'Conversation started',
 
   'gap.label': 'Not captured',
   'gap.ongoing': 'Not captured (ongoing)',

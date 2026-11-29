@@ -57,7 +57,8 @@ jobs:
       - name: Type check
         run: uv run mypy
       - name: Tests (PostgreSQL required)
-        run: uv run pytest -p no:cacheprovider --junitxml=reports/pytest.xml
+        timeout-minutes: 15
+        run: uv run pytest -p no:cacheprovider -o junit_logging=all --junitxml=reports/pytest.xml
       - name: Publish backend results
         if: always()
         run: python3 ../.github/scripts/junit_annotations.py backend reports/pytest.xml
