@@ -29,6 +29,8 @@ def _conversations(h: Harness, day_id: uuid.UUID) -> list:  # type: ignore[type-
     )
 
 
+# Chunks are 200 ms: seq n covers [(n-1)*200, n*200). Boundaries in these tests sit on chunk edges,
+# because speech that starts before a boundary belongs to the previous conversation.
 def _speech(ws: StreamSocket, stream_id: uuid.UUID, seqs: range, speech: bool = True) -> None:
     # Fire and forget: chunk acks are skipped by the later recv_until/control calls, so no
     # final or segment.opened message can be consumed by accident.
@@ -108,7 +110,7 @@ def test_manual_new_conversation_opens_the_next_segment_on_speech(harness: Harne
     try:
         _speech(ws, stream_id, range(1, 4))
         ws.recv_until("transcript.final")
-        reply = ws.control("segment.new", stream_id, at_offset_ms=700)
+        reply = ws.control("segment.new", stream_id, at_offset_ms=600)
         assert reply["segment"] == "applied"
         # Nothing is created until speech arrives (no empty segments).
         assert len(_conversations(harness, day_id)) == 1
@@ -131,7 +133,7 @@ def test_repeated_boundary_with_the_same_event_id_applies_once(harness: Harness)
         ws.recv_until("transcript.final")
         event_id = str(uuid.uuid4())
         for expected in ("applied", "duplicate"):
-            ws.send("segment.new", stream_id=str(stream_id), at_offset_ms=700, event_id=event_id)
+            ws.send("segment.new", stream_id=str(stream_id), at_offset_ms=600, event_id=event_id)
             assert _reply(ws, event_id)["segment"] == expected
         _speech(ws, stream_id, range(4, 7))
         ws.recv_until("transcript.final")
@@ -148,14 +150,14 @@ def test_automatic_boundary_follows_the_auto_segmentation_setting(harness: Harne
     try:
         _speech(ws, stream_id, range(1, 4))
         ws.recv_until("transcript.final")
-        assert ws.control("segment.suggested", stream_id, at_offset_ms=700)["segment"] == "applied"
+        assert ws.control("segment.suggested", stream_id, at_offset_ms=600)["segment"] == "applied"
         _speech(ws, stream_id, range(4, 7))
         ws.recv_until("transcript.final")
         harness.execute(
             "INSERT INTO user_settings (user_id, auto_segmentation_enabled) VALUES (:u, false)",
             u=harness.user_id(A),
         )
-        recorded = ws.control("segment.suggested", stream_id, at_offset_ms=1300)
+        recorded = ws.control("segment.suggested", stream_id, at_offset_ms=1200)
         assert recorded["segment"] == "recorded"
         _speech(ws, stream_id, range(7, 10))
         ws.recv_until("transcript.final")
