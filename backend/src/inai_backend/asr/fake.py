@@ -40,6 +40,9 @@ class FakeAsrConfig:
     max_session_duration_s: float | None = None
     idle_timeout_s: float | None = None
     rotation_overlap_ms: int = 0
+    # Simulates the provider ending a session on its own (for example an inactivity close)
+    # after this many chunks: results end normally, without an error.
+    end_session_after_chunks: int | None = None
     opened_sessions: list["FakeAsrSession"] = field(default_factory=list)
 
 
@@ -131,6 +134,11 @@ class FakeAsrSession:
             )
         if self._utterance_chunks >= self._config.chunks_per_final:
             self._finalise()
+        ending = self._config.end_session_after_chunks
+        if ending is not None and self._received >= ending:
+            self._finalise()
+            self.closed = True
+            self._queue.put_nowait(_DONE)
 
     async def finish(self) -> None:
         if self.closed:

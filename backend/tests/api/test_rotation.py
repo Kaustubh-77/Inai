@@ -107,3 +107,25 @@ def test_idle_session_is_replaced_before_audio_resumes(
     finally:
         cm.__exit__(None, None, None)
     assert len(harness.asr.opened_sessions) == 2
+
+
+def test_provider_ending_a_session_itself_is_not_a_failure(
+    harness: Harness, asr_config: FakeAsrConfig
+) -> None:
+    asr_config.max_session_duration_s = None
+    asr_config.end_session_after_chunks = 2
+    stream_id = uuid.uuid4()
+    cm, ws, _ = open_stream(harness, "alice", stream_id)
+    try:
+        for seq in (1, 2):
+            ws.send_chunk(stream_id, seq)
+            ws.recv_until("audio.ack")
+        ws.recv_until("transcript.final")  # the ending session still delivers its final
+        ws.send_chunk(stream_id, 3)
+        ws.recv_until("audio.ack")
+    finally:
+        cm.__exit__(None, None, None)
+    # The next speech went to a fresh session; nothing was recorded as a provider failure.
+    assert len(harness.asr.opened_sessions) == 2
+    assert harness.asr.opened_sessions[1].chunks_received >= 1
+    assert harness.scalar("SELECT count(*) FROM capture_gaps") == 0

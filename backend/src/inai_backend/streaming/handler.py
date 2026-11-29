@@ -400,6 +400,7 @@ class StreamConnection:
         duration: int,
         speech: bool,
         payload: bytes,
+        retried: bool = False,
     ) -> None:
         current = runtime.provider_session
         caps = self.provider.capabilities
@@ -460,7 +461,12 @@ class StreamConnection:
                 await self._send_to_session(
                     current, r_seq, r_offset, r_duration, r_speech, r_payload
                 )
-        await self._send_to_session(current, seq, offset, duration, speech, payload)
+        sent = await self._send_to_session(current, seq, offset, duration, speech, payload)
+        if not sent and runtime.provider_session is current and not retried:
+            # The provider closed the session on its own (for example inactivity) before the
+            # consumer noticed: open a fresh one once and resend this chunk.
+            runtime.provider_session = None
+            await self._to_provider(runtime, seq, offset, duration, speech, payload, retried=True)
 
     async def _send_to_session(
         self,
@@ -470,7 +476,8 @@ class StreamConnection:
         duration: int,
         speech: bool,
         payload: bytes,
-    ) -> None:
+    ) -> bool:
+        """Returns False if the session was already closed (the chunk did not reach it)."""
         current.index.add(seq, offset, duration)
         current.audio_ms += duration
         current.last_sent_at = self.now()
@@ -478,6 +485,8 @@ class StreamConnection:
             await current.asr.send_audio(AudioChunk(seq, offset, duration, speech, payload))
         except AsrError as exc:
             log.warning("asr_send_failed code=%s", exc.code)
+            return exc.code not in ("session_closed", "disconnected")
+        return True
 
     # --- controls -------------------------------------------------------------------------
 
@@ -610,6 +619,12 @@ async def _consume(services: Services, runtime: StreamRuntime, current: Provider
     except AsrError as exc:
         log.warning("asr_session_failed code=%s", exc.code)
         await _provider_failed(services, runtime, current)
+        return
+    # The provider ended the session itself (for example an inactivity close). It is not a
+    # failure: forget it so the next speech chunk opens a fresh session instead of being sent
+    # to a closed one.
+    if runtime.provider_session is current:
+        runtime.provider_session = None
 
 
 async def _provider_failed(

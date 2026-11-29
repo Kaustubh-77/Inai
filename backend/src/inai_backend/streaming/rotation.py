@@ -48,7 +48,10 @@ def decide(
     speech: bool,
 ) -> Rotation:
     """What to do before sending the next chunk to the current provider session."""
-    if limits.idle_timeout_ms is not None and idle_ms >= limits.idle_timeout_ms:
+    if limits.idle_timeout_ms is not None and idle_ms >= limits.idle_timeout_ms - min(
+        limits.margin_ms, limits.idle_timeout_ms // 4
+    ):
+        # Replace the session shortly before the provider's own inactivity close.
         return Rotation.IDLE
     if limits.max_session_ms is not None:
         if session_audio_ms + chunk_ms > limits.max_session_ms:

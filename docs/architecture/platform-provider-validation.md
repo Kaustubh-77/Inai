@@ -159,3 +159,13 @@ Cross-cutting findings:
 **Open questions:** cloud vendor, region, hosting; sign-in methods; UI locales; final ASR provider; iOS build and device ownership; macOS CI runner; SQLite library and encryption; PostgreSQL version and hosting; server-side transcript encryption and row-level security; backup retention.
 
 **Note on concurrency:** the one-active-stream policy is no longer an open question. It is defined by approved decision A11 (rejection of a second stream, resume, pause, expiry and recovery). Implementation must validate the approved A11 concurrency and lifecycle rules through the T2.6 tests.
+
+## G. Sarvam Realtime API evidence (2026-11-30; official pages fetched directly)
+Sources: docs.sarvam.ai `api/api-guides-tutorials/speech-to-text/realtime-streaming`, `api-reference/speech-to-text/transcribe/realtime/ws`, and `api-reference-docs/api-guides-tutorials/speech-to-text/streaming-api` (legacy).
+- Endpoint `wss://api.sarvam.ai/speech-to-text-realtime/ws`. Authentication is the `Api-Subscription-Key` header. `saaras:v4` is the default model.
+- Accepted `language_code` values include `ta-IN`, `te-IN`, `kn-IN`, `ml-IN`, `hi-IN` and `en-IN`. **Accepted is not verified:** quality, partial behaviour and limits for each language still need consented-sample testing (T8.3). The catalog stays empty.
+- Audio is `linear16`/`linear32`/`mulaw`/`alaw`, mono, 8 or 16 kHz, sent as base64 JSON `audio_input` frames. The cap is 16,000 bytes per frame on `stream_type=fast`.
+- Real `transcript.partial` messages are sent, except with `stream_type=simulated`. `transcript.final` arrives once per utterance and has `start_s`/`end_s` only with `return_timestamps=true`. No confidence and no word timings.
+- Errors are `error` events (`code`, `is_fatal`, `message`, `status_code`). Close codes: 1003 (key, rate limit, quota), 1008 (no audio for 60 s), 1011 (internal), 4000 (invalid request).
+- **Not documented:** maximum session duration, so duration rotation is off for this adapter.
+- **Still not found (blocking live audio):** Sarvam's written STT terms on audio retention, logging, model training and processing location. The adapter's factory refuses to start unless `INAI_SARVAM_DATA_TERMS_VERIFIED=true`, which may only be set after these terms are obtained, presented to the owner and recorded here.

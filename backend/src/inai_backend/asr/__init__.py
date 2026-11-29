@@ -1,13 +1,36 @@
-"""ASR adapters. Only the fake provider exists; no real provider is selected (T0.2)."""
+"""ASR adapters. ``fake`` is the default for development and tests. ``sarvam`` is an approved
+candidate implemented against its documented API, but it is not selected: it refuses to start
+unless its written data-handling terms (audio retention, logging, model training, processing
+location) have been verified and recorded (T0.2), and no language is offered until the catalog
+marks it verified with evidence.
+"""
+
+import os
+from collections.abc import Mapping
 
 from inai_backend.asr.base import AsrProvider
 from inai_backend.asr.fake import FakeAsrProvider
 
 
-def create_provider(name: str) -> AsrProvider:
+class ProviderNotAllowed(RuntimeError):
+    """The requested real provider may not receive audio yet."""
+
+
+def create_provider(name: str, env: Mapping[str, str] | None = None) -> AsrProvider:
+    e = os.environ if env is None else env
     if name == "fake":
         return FakeAsrProvider()
-    raise ValueError(
-        f"ASR provider {name!r} is not available. Only 'fake' exists until a provider is "
-        "validated and approved (T0.2, T5.1)."
-    )
+    if name == "sarvam":
+        # Interlock: real audio may reach Sarvam only after its written terms are verified.
+        if e.get("INAI_SARVAM_DATA_TERMS_VERIFIED", "").strip().lower() != "true":
+            raise ProviderNotAllowed(
+                "Sarvam is not cleared for audio: its written terms on audio retention, logging,"
+                " model training and processing location are not verified (T0.2)."
+            )
+        key = e.get("INAI_SARVAM_API_KEY", "").strip()
+        if not key:
+            raise ProviderNotAllowed("INAI_SARVAM_API_KEY must be set (server-side secret)")
+        from inai_backend.asr.sarvam import SarvamAsrProvider, SarvamConfig
+
+        return SarvamAsrProvider(SarvamConfig(api_key=key))
+    raise ValueError(f"ASR provider {name!r} is not available")
