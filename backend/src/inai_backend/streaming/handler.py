@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any, NoReturn, TypeVar
 
+import anyio
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -332,7 +333,11 @@ class StreamConnection:
         user_id, stream_id = runtime.user_id, runtime.stream_id
         now = self.now()
         grace = self.s.settings.reconnect_grace_s
-        with contextlib.suppress(Exception):
+        # Shielded: if this connection's task is cancelled (server shutdown, client teardown),
+        # the disconnect must still be recorded, or the stream would hold the user's slot as
+        # "active" with no socket and never enter the grace window. Starlette cancels through
+        # anyio cancel scopes, so an anyio shield is needed (asyncio.shield is not enough).
+        with anyio.CancelScope(shield=True), contextlib.suppress(Exception):
             await self.db(lambda s: service.mark_disconnected(s, user_id, stream_id, now, grace))
 
     # --- audio ----------------------------------------------------------------------------
