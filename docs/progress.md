@@ -1,0 +1,53 @@
+# Implementation progress (16-prompt roadmap)
+
+Update this file at each milestone so work can resume without repeating steps. Nothing is committed yet; all work is on branch `m1/backend-conversation-vertical-slice` pending owner approval.
+
+| Prompt | Status | Evidence |
+|---|---|---|
+| 1-3 Environment, steering, specs | Done (earlier) | `.kiro/steering`, `.kiro/specs/inai-mvp` |
+| 4 Platform/provider evaluation | Started; no provider selected | `docs/architecture/platform-provider-validation.md` |
+| Backend audit | Done | Normalisation fixes, shared vectors; see below |
+| 5 Shared RN app | Done (JS layer) | `app/`, `npm run check`: 51 tests pass |
+| 6 Android native | Accepted (pending device tests) | `app/android/app/src/main/java/com/inai/audio/`, `docs/testing/android-device-test-plan.md` |
+| 7 iOS native | **Pending**: needs macOS and Xcode | |
+| 8 Audio transport (Android-first) | Accepted (pending real-backend CI run and device tests) | `core/StreamClient.kt` and others. 44 JVM tests pass; 3 backend end-to-end tests run in CI |
+| Verification environment | GitHub Actions `integration-ci.yml` (Ubuntu, PostgreSQL 16 service): backend suite, JS checks, Android JVM tests, Android end-to-end against the real backend. **Needs the owner's approval to commit and push before it can run** | `.github/workflows/integration-ci.yml`, `backend/tests/e2e/run_android_e2e.py` |
+| 9 Backend completion | Implemented. Static checks pass locally; DB tests run only in CI | `transcripts.py`, `account.py`, `api/tools.py`, migration `0002`, `tests/api/test_tools.py` (31 tests), `docs/api/export-format.md` |
+| 10-16 | Not started | |
+
+## Blockers
+- **Windows Application Control is permanent for this project.** It blocks psycopg's `pq` DLL, and `cryptography` when Python runs detached. Nothing may be changed or bypassed. Database-backed tests (backend suite, Android end-to-end) run only in GitHub Actions. A local pure-Python driver (pg8000) was tried and removed: it does not support the libpq `options` the fixtures use, and would diverge from production. Locally runnable: Ruff, mypy, non-database pytest, test collection, Android JVM tests and build, JS checks.
+
+## Local environment (this machine)
+- PostgreSQL 16.4 portable at `%LOCALAPPDATA%\inai-pg` on port 55432 with trust auth (dev only). Start with `pgsql\bin\pg_ctl -D data -o "-p 55432" -l log.txt start`.
+- Backend tests: `INAI_TEST_DATABASE_URL=postgresql+psycopg://inai@localhost:55432/postgres INAI_REQUIRE_DB=1 .venv\Scripts\python -m pytest`.
+- uv is run as `python -m uv`. mypy's prebuilt wheel is blocked by Application Control, so it was rebuilt from source and is run as `.venv\Scripts\python -m mypy`.
+- Node 26.13 and npm 11. No Xcode.
+- Android toolchain (user-level, approved; SDK licence accepted by the owner): `%LOCALAPPDATA%\inai-tools\jdk-17` (Temurin 17.0.21.1) and `%LOCALAPPDATA%\inai-tools\android-sdk` (cmdline-tools 23.0, platform-tools 37.0.3, platforms;android-37.0, build-tools 37.0.0, cmake 3.22.1, ndk 27.1.12297006). No emulator or system images. The `android` CLI is always run with `--no-metrics`. Nothing was added to PATH; set `JAVA_HOME` and `ANDROID_HOME` per shell.
+- Android build: `cd app/android && gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug -PreactNativeArchitectures=arm64-v8a`. `local.properties` (git-ignored) holds `sdk.dir`.
+
+## Decisions taken during implementation (reviewable)
+- `GET /v1/languages` also returns `audio_formats` from the active adapter's capabilities, so clients never assume an audio format.
+- Search normalisation v1: legacy Malayalam chillus are mapped to atomic code points, all Cf characters are removed, and NFC is applied again after case folding. Vectors live in `shared/test-vectors/`.
+- App auth: `UnconfiguredAuthService` until a Firebase project is approved. A development-only preview skips sign-in, and its recording and history calls are rejected by the backend.
+- Preferences are held in memory until the encrypted local store (T3.4, Prompt 13).
+- Native module name `InaiAudioEngine`, with events `InaiEngineState` and `InaiStreamEvent`. Codegen config is in `app/package.json`.
+- Android engine: `AudioRecord` (source `VOICE_RECOGNITION`, 16-bit mono), 20 ms frames, `EnergyVad` behind the `VoiceActivityDetector` interface, `Chunker` with Full-Day gating and pre-roll, and a `ReplayBuffer` (built and tested but not wired until the Prompt 8 transport). Chunks currently go to `DiscardingChunkSink`. Provisional values pending T4.1: 200 ms chunks, 300 ms pre-roll, VAD parameters. A user pause releases the microphone and is not a gap. OS silencing (calls) is an interruption with a gap and resumes automatically. A read error is an interruption that requires the user to resume. A process-death marker (stream id and timestamp only) produces `process_terminated` on the next launch.
+- Audio format grammar: `pcm_s16le@<rate>`. `fake/any` captures at 16 kHz for development only.
+- Transport (Prompt 8): `StreamClient` is plain Kotlin behind the `Transport`, `Scheduler` and `TokenProvider` interfaces, which the iOS engine mirrors in Swift.
+  - Sequence numbers are assigned when a chunk enters the replay buffer and renumbered at each resync. The server accepts strictly in order, so nothing above its last accepted sequence was accepted.
+  - At most 16 chunks are in flight. The replay window is 30 s (provisional, A8). Audio evicted from it becomes a `network_loss` (or `auth_expired`) gap, reported with start and end when the stream resyncs.
+  - Pause is sent only after buffered audio has been sent. Stop drains the buffer, then sends `stream.end`, with a 10 s timeout.
+  - After expiry, and only while capture is still running, a new stream starts with `continues_stream_id` and a fresh anchor at the current capture position. The server derives skew from the anchor, so the old anchor cannot be reused. Older buffered audio is not back-filled.
+  - Terminal, never retried: remote end, already active, language unavailable, invalid conversation, protocol error, replaced, and three consecutive rejected fresh tokens.
+- Tokens: the engine owns a `BridgeTokenProvider`. It asks JS for a fresh token (`auth.token_required`) before expiry for in-band `stream.reauth`, and on each reconnect after `auth_expired`. If JS is suspended, it never sends an expired token: it buffers and records gaps. A native Firebase provider (same interface) replaces it once a Firebase project exists.
+
+## Prompt 9 decisions (reviewable)
+- Edit, revert and rename are compare-and-set. A mismatch returns 409 with the current value. A request whose intended value is already stored succeeds, so retries are idempotent. `edited_text` must not be blank; null reverts. `search_text` follows the displayed text.
+- Every synced row written gets its own `sync_rev` from one reserved block (`reserve_sync_revs`), so sync pages can split anywhere. Pull order is `(rev, kind, id)`.
+- Delete, split and merge are refused (409 `conversation_recording`) while a slot-holding stream routes to the conversation, except split, which re-points the live stream to the new conversation. Deletes write content-free tombstones for the conversation and its messages, bookmarks and gaps.
+- Lock order for split and merge: checkpoints `FOR UPDATE`, then conversations `FOR NO KEY UPDATE`. This matches final persistence and cannot deadlock with a concurrent final's foreign-key check.
+- Search: per-user bounded substring scan over normalised `search_text` (LIKE with escaping, no index), pending the T1.1 spike.
+- Sync: tombstones and idempotency records are pruned after `INAI_TOMBSTONE_RETENTION_DAYS` (default 30). `users.sync_floor_rev` records the pruned revision; an older non-zero cursor gets 410 `cursor_expired`.
+- Account deletion deletes the database rows first (cascade), then closes live sockets, then deletes the Firebase user. If Firebase is unreachable the data is already gone; the client retries with the same token. `deleted_accounts` keeps only a SHA-256 of the subject for `INAI_DELETED_ACCOUNT_GUARD_HOURS` (default 24, longer than the 1-hour token lifetime) to block re-provisioning.
+- Revocation: `check_revoked` (Firebase network call) is used on `stream.auth`, `stream.reauth` and `DELETE /v1/me`, not on every REST read. Identity-provider outages return 503 `auth_unavailable` (WebSocket: `server_error`), never "bad token".

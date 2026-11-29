@@ -1,0 +1,104 @@
+import {
+  ApiClient,
+  ApiError,
+  OfflineError,
+  groupHistory,
+} from '../src/api/client';
+
+function jsonResponse(status: number, body: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: () => Promise.resolve(body),
+  } as Response;
+}
+
+describe('ApiClient', () => {
+  it('sends the token only in the Authorization header', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValue(
+        jsonResponse(200, { languages: [], recording_available: false }),
+      );
+    const api = new ApiClient({
+      baseUrl: 'https://api.test',
+      getToken: async () => 'tok-123',
+      fetchImpl,
+    });
+    await api.languages();
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('https://api.test/v1/languages');
+    expect(url).not.toContain('tok-123');
+    expect(init.headers.Authorization).toBe('Bearer tok-123');
+  });
+
+  it('fails without a request when signed out', async () => {
+    const fetchImpl = jest.fn();
+    const api = new ApiClient({
+      baseUrl: 'https://api.test',
+      getToken: async () => null,
+      fetchImpl,
+    });
+    await expect(api.languages()).rejects.toMatchObject({ status: 401 });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('maps problem details and network failures', async () => {
+    const problem = jest
+      .fn()
+      .mockResolvedValue(
+        jsonResponse(404, { code: 'not_found', title: 'Not found' }),
+      );
+    const api = new ApiClient({
+      baseUrl: 'https://api.test',
+      getToken: async () => 't',
+      fetchImpl: problem,
+    });
+    await expect(api.conversation('x')).rejects.toEqual(
+      new ApiError(404, 'not_found', 'Not found'),
+    );
+    const offline = new ApiClient({
+      baseUrl: 'https://api.test',
+      getToken: async () => 't',
+      fetchImpl: jest
+        .fn()
+        .mockRejectedValue(new TypeError('Network request failed')),
+    });
+    await expect(offline.languages()).rejects.toBeInstanceOf(OfflineError);
+  });
+
+  it('sends an idempotency key on creates', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValue(jsonResponse(201, { id: 'c1' }));
+    const api = new ApiClient({
+      baseUrl: 'https://api.test',
+      getToken: async () => 't',
+      fetchImpl,
+    });
+    await api.createConversation({
+      id: 'c1',
+      local_date: '2026-11-26',
+      timezone: 'Asia/Kolkata',
+    });
+    expect(fetchImpl.mock.calls[0][1].headers['Idempotency-Key']).toMatch(
+      /^[0-9a-f-]{36}$/,
+    );
+  });
+});
+
+describe('groupHistory', () => {
+  it('keeps day sessions and standalone conversations and drops malformed days', () => {
+    const groups = groupHistory([
+      {
+        local_date: '2026-11-26',
+        day_sessions: [{ id: 'd1', conversations: [] }],
+        conversations: [{ id: 'c1' }],
+      },
+      { nope: true },
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].day_sessions).toHaveLength(1);
+    expect(groups[0].conversations).toHaveLength(1);
+  });
+});

@@ -1,0 +1,131 @@
+name: integration-ci
+
+# Verifies the backend suite, the app's JS checks, the Android JVM tests and the Android
+# transport end-to-end tests against the real backend (fake ASR provider, test-only token
+# verifier, synthetic audio bytes). Runs on milestone branches and on demand.
+on:
+  push:
+    branches: ["m1/**"]
+    paths:
+      - "backend/**"
+      - "app/**"
+      - "shared/**"
+      - ".github/workflows/integration-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Throwaway values for each job's own ephemeral service container. Not secrets.
+  INAI_TEST_DATABASE_URL: postgresql+psycopg://inai_ci:inai_ci_only@localhost:5432/inai_ci
+  INAI_REQUIRE_DB: "1"
+  UV_PYTHON: "3.11"
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: inai_ci
+          POSTGRES_PASSWORD: inai_ci_only
+          POSTGRES_DB: inai_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U inai_ci -d inai_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.11
+      - run: uv sync --locked
+      - name: Format check
+        run: uv run ruff format --check .
+      - name: Lint
+        run: uv run ruff check .
+      - name: Type check
+        run: uv run mypy
+      - name: Tests (PostgreSQL required)
+        run: uv run pytest -p no:cacheprovider
+
+  app-js:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck, lint, Jest
+        run: npm run check
+
+  android-transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: inai_ci
+          POSTGRES_PASSWORD: inai_ci_only
+          POSTGRES_DB: inai_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U inai_ci -d inai_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.11
+      - name: Backend dependencies
+        working-directory: backend
+        run: uv sync --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: App dependencies (React Native Gradle plugin and autolinking need node_modules)
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Android SDK packages pinned by the project
+        # The runner image ships the SDK with its licences already accepted.
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install
+          "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
+      - name: Android JVM unit tests (engine core and transport)
+        working-directory: app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --console=plain
+      - name: Android transport end-to-end against the real backend
+        working-directory: backend
+        run: uv run python -m tests.e2e.run_android_e2e
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: app/android/app/build/test-results/testDebugUnitTest/*.xml
+          retention-days: 7

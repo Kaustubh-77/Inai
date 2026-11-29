@@ -1,0 +1,209 @@
+/**
+ * REST client for the Inai backend (`/v1`). Every request carries a Firebase ID token in the
+ * Authorization header, never in the URL. Errors follow the server's problem-details model.
+ * Response bodies are never logged.
+ */
+
+import type {
+  ConversationSummary,
+  DayGroup,
+  LanguageList,
+  CaptureGap,
+  TranscriptMessage,
+} from '../domain/types';
+
+export type TokenProvider = () => Promise<string | null>;
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly title: string,
+  ) {
+    super(code);
+    this.name = 'ApiError';
+  }
+}
+
+/** Network failure or timeout: the caller shows the offline state. */
+export class OfflineError extends Error {
+  constructor() {
+    super('offline');
+    this.name = 'OfflineError';
+  }
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  messages: TranscriptMessage[];
+  gaps: CaptureGap[];
+  next_cursor: string | null;
+}
+
+export interface ActiveStream {
+  client_stream_id: string;
+  status: 'active' | 'paused' | 'reconnect_pending';
+  conversation_id: string | null;
+  paused_at: string | null;
+}
+
+export interface NewConversation {
+  id: string;
+  local_date: string;
+  timezone: string;
+  title?: string;
+}
+
+export interface ApiClientOptions {
+  baseUrl: string;
+  getToken: TokenProvider;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+
+function uuid(): string {
+  // RFC 4122 v4 from Math.random is acceptable for idempotency keys and client ids, which are
+  // identifiers, not secrets. crypto.randomUUID is preferred where the runtime provides it.
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c?.randomUUID) {
+    return c.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+    const r = (Math.random() * 16) | 0;
+    return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+export const newId = uuid;
+
+export class ApiClient {
+  private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
+
+  constructor(private readonly options: ApiClientOptions) {
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.timeoutMs = options.timeoutMs ?? 15000;
+  }
+
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    idempotencyKey?: string,
+  ): Promise<T> {
+    const token = await this.options.getToken();
+    if (!token) {
+      throw new ApiError(401, 'unauthenticated', 'Authentication required');
+    }
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (idempotencyKey) {
+      headers['Idempotency-Key'] = idempotencyKey;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.options.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new OfflineError();
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!response.ok) {
+      let code = 'http_error';
+      let title = `HTTP ${response.status}`;
+      try {
+        const problem = (await response.json()) as {
+          code?: unknown;
+          title?: unknown;
+        };
+        if (typeof problem.code === 'string') {
+          code = problem.code;
+        }
+        if (typeof problem.title === 'string') {
+          title = problem.title;
+        }
+      } catch {
+        // Non-JSON error body: keep the generic code.
+      }
+      throw new ApiError(response.status, code, title);
+    }
+    return (await response.json()) as T;
+  }
+
+  languages(): Promise<LanguageList> {
+    return this.request('GET', '/v1/languages');
+  }
+
+  createConversation(input: NewConversation): Promise<ConversationSummary> {
+    return this.request('POST', '/v1/conversations', input, uuid());
+  }
+
+  conversation(id: string, cursor?: string): Promise<ConversationDetail> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+    return this.request(
+      'GET',
+      `/v1/conversations/${encodeURIComponent(id)}${query}`,
+    );
+  }
+
+  async history(from: string, to: string): Promise<DayGroup[]> {
+    const result = await this.request<{ days: unknown }>(
+      'GET',
+      `/v1/day-sessions?from=${encodeURIComponent(
+        from,
+      )}&to=${encodeURIComponent(to)}`,
+    );
+    return groupHistory(result.days);
+  }
+
+  async activeStream(): Promise<ActiveStream | null> {
+    const result = await this.request<{ stream: ActiveStream | null }>(
+      'GET',
+      '/v1/streams/active',
+    );
+    return result.stream;
+  }
+
+  endPausedStream(clientStreamId: string): Promise<{ outcome: string }> {
+    return this.request(
+      'POST',
+      `/v1/streams/${encodeURIComponent(clientStreamId)}/end`,
+      undefined,
+      uuid(),
+    );
+  }
+}
+
+/** Validates the server's day history shape (newest first, as returned). */
+export function groupHistory(days: unknown): DayGroup[] {
+  if (!Array.isArray(days)) {
+    return [];
+  }
+  const result: DayGroup[] = [];
+  for (const day of days as Array<Record<string, unknown>>) {
+    if (typeof day.local_date !== 'string') {
+      continue;
+    }
+    result.push({
+      local_date: day.local_date,
+      day_sessions: Array.isArray(day.day_sessions)
+        ? (day.day_sessions as DayGroup['day_sessions'])
+        : [],
+      conversations: Array.isArray(day.conversations)
+        ? (day.conversations as ConversationSummary[])
+        : [],
+    });
+  }
+  return result;
+}

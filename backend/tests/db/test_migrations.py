@@ -20,6 +20,7 @@ EXPECTED_TABLES = {
     "stream_checkpoints",
     "sync_tombstones",
     "processed_operations",
+    "deleted_accounts",
 }
 
 

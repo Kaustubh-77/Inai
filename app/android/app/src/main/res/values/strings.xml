@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Inai</string>
+    <string name="recording_channel_name">Recording</string>
+    <string name="recording_channel_description">Shown while Inai is listening for live captions.</string>
+    <string name="recording_notification_active">Inai is listening</string>
+    <string name="recording_notification_paused">Inai is paused</string>
+    <string name="recording_notification_text">Tap to open live captions.</string>
+    <string name="recording_notification_stop">Stop</string>
+</resources>

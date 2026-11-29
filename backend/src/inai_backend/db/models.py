@@ -69,6 +69,8 @@ class User(Base):
         Text, nullable=False, server_default=text("'Asia/Kolkata'")
     )
     sync_counter: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    # Highest pruned tombstone revision; older pull cursors get cursor_expired (0002).
+    sync_floor_rev: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     created_at: Mapped[dt.datetime] = _tstz(nullable=False, default_now=True)
 
 
@@ -346,3 +348,19 @@ class ProcessedOperation(Base):
     op_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     response_status: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     processed_at: Mapped[dt.datetime] = _tstz(nullable=False, default_now=True)
+
+
+class DeletedAccount(Base):
+    """Guard against re-provisioning with a still-valid token after account deletion.
+
+    Holds only a SHA-256 hash of the auth subject (no profile or transcript data), and is pruned
+    after the configured window (0002).
+    """
+
+    __tablename__ = "deleted_accounts"
+
+    subject_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    deleted_at: Mapped[dt.datetime] = _tstz(nullable=False, default_now=True)
+    auth_user_deleted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )

@@ -1,0 +1,54 @@
+{
+  "description": "Shared search-normalisation vectors (design.md section 15). Backend and device implementations must both pass every vector. Provisional until the T1.1 spike.",
+  "norm_version": 1,
+  "vectors": [
+    {
+      "input": "Hello,  World!",
+      "expected": "hello world"
+    },
+    {
+      "input": "\u0b95\u0bcd\u200d\u0bb7",
+      "expected": "\u0b95\u0bcd\u0bb7"
+    },
+    {
+      "input": "e\u0301",
+      "expected": "\u00e9"
+    },
+    {
+      "input": "\u0c24\u0c46\u0c32\u0c41\u0c17\u0c41\u00a0\u0c2a\u0c3e\u0c20\u0c02",
+      "expected": "\u0c24\u0c46\u0c32\u0c41\u0c17\u0c41 \u0c2a\u0c3e\u0c20\u0c02"
+    },
+    {
+      "input": "\u0c95\u0ca8\u0ccd\u0ca8\u0ca1",
+      "expected": "\u0c95\u0ca8\u0ccd\u0ca8\u0ca1"
+    },
+    {
+      "input": "\u0d2e\u0d32\u0d2f\u0d3e\u0d33\u0d02.",
+      "expected": "\u0d2e\u0d32\u0d2f\u0d3e\u0d33\u0d02"
+    },
+    {
+      "input": "STRASSE",
+      "expected": "strasse"
+    },
+    {
+      "input": "\u0d05\u0d35\u0d28\u0d4d\u200d",
+      "expected": "\u0d05\u0d35\u0d7b"
+    },
+    {
+      "input": "\u0d05\u0d35\u0d7b",
+      "expected": "\u0d05\u0d35\u0d7b"
+    },
+    {
+      "input": "trans\u00adcript\u200b",
+      "expected": "transcript"
+    },
+    {
+      "input": "\u01f0",
+      "expected": "\u01f0"
+    },
+    {
+      "input": "\u0915\u094d\u200c\u0937",
+      "expected": "\u0915\u094d\u0937"
+    }
+  ]
+}

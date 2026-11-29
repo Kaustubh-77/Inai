@@ -1,0 +1,437 @@
+package com.inai.audio.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class StreamClientTest {
+  private lateinit var scheduler: FakeScheduler
+  private lateinit var backend: FakeBackend
+  private lateinit var listener: RecordingListener
+  private lateinit var tokens: FakeTokens
+  private lateinit var client: StreamClient
+  private var offset = 0L
+
+  private val session =
+    StreamSession(
+      streamId = "s-1",
+      conversationId = "c-1",
+      localDate = "2026-11-26",
+      timezone = "Asia/Kolkata",
+      title = null,
+      language = "en",
+      audioFormat = "fake/any",
+      anchorUtcMs = 1_764_150_000_000L,
+    )
+
+  private fun newClient(replayBytes: Int = 64_000, maxInFlight: Int = 16) {
+    scheduler = FakeScheduler()
+    backend = FakeBackend(scheduler)
+    listener = RecordingListener()
+    tokens = FakeTokens()
+    client =
+      StreamClient(
+        StreamClientConfig(url = "wss://api.test/v1/stream", replayBytes = replayBytes, maxInFlight = maxInFlight),
+        scheduler,
+        { backend.transport() },
+        tokens,
+        listener,
+        kotlin.random.Random(7),
+      )
+    offset = 0
+  }
+
+  @Before fun setUp() = newClient()
+
+  private fun chunk(speech: Boolean = true): AudioChunk {
+    val c = AudioChunk(0, offset, 100, speech, ByteArray(1000) { 1 })
+    offset += 100
+    return c
+  }
+
+  private fun send(n: Int) {
+    repeat(n) { client.enqueue(chunk()) }
+    scheduler.runUntilIdle()
+  }
+
+  private fun stream(id: String = "s-1") = backend.streams.getValue(id)
+
+  private fun startConnected() {
+    client.start(session)
+    scheduler.runUntilIdle()
+  }
+
+  @Test
+  fun `authenticates in the first message and never puts the token in the URL`() {
+    startConnected()
+    val first = backend.connections[0].texts.first()
+    assertEquals("stream.auth", first.str("type"))
+    assertEquals("tok-1", first.str("token"))
+    assertTrue(backend.urls.none { it.contains("tok") || it.contains('?') })
+    val start = backend.connections[0].texts[1]
+    assertEquals("stream.start", start.str("type"))
+    assertEquals(false, start["resume"])
+    assertEquals("fake/any", start.str("audio_format"))
+    assertEquals(session.anchorUtcMs, start.long("anchor_utc_ms"))
+    assertEquals(Connectivity.CONNECTED, listener.connectivity.last())
+  }
+
+  @Test
+  fun `chunks are framed in sequence, acknowledged and released from memory`() {
+    startConnected()
+    send(5)
+    assertEquals(listOf(1L, 2L, 3L, 4L, 5L), stream().accepted.map { it.first })
+    assertEquals(listOf(0L, 100L, 200L, 300L, 400L), stream().accepted.map { it.second })
+    val (header, payload) = backend.connections[0].frames.first()
+    assertEquals("audio.chunk", header.str("type"))
+    assertEquals("s-1", header.str("stream_id"))
+    assertEquals(1000, payload.size)
+    assertEquals(0, client.bufferedBytes)
+  }
+
+  @Test
+  fun `in-flight chunks are bounded when acks are slow`() {
+    newClient(maxInFlight = 3)
+    startConnected()
+    backend.withholdAcks = true
+    send(10)
+    assertEquals(3, backend.connections[0].frames.size)
+    backend.current!!.reply("audio.ack", "last_accepted_sequence" to 3L)
+    scheduler.runUntilIdle()
+    assertEquals(6, backend.connections[0].frames.size)
+  }
+
+  @Test
+  fun `connection failure reconnects with backoff, resumes and replays only unaccepted audio`() {
+    startConnected()
+    send(3)
+    backend.current!!.drop()
+    scheduler.runUntilIdle()
+    assertEquals(Connectivity.RECONNECTING, listener.connectivity.last())
+    send(4) // captured while offline: buffered in memory
+    assertEquals(1, backend.connections.size) // waiting for the backoff timer
+    scheduler.advance(1_000)
+    assertEquals(2, backend.connections.size)
+    val resume = backend.connections[1].texts[1]
+    assertEquals(true, resume["resume"])
+    assertEquals("fake/any", resume.str("audio_format"))
+    assertEquals((1L..7L).toList(), stream().accepted.map { it.first })
+    // Chunks 1-3 were not resent: the server's last accepted sequence was 3.
+    assertEquals(listOf(4L, 5L, 6L, 7L), backend.connections[1].frames.map { it.first.long("seq") })
+    assertEquals(Connectivity.CONNECTED, listener.connectivity.last())
+  }
+
+  @Test
+  fun `repeated failures back off exponentially and network availability retries at once`() {
+    startConnected()
+    backend.offline = true
+    backend.current!!.drop()
+    scheduler.runUntilIdle()
+    scheduler.advance(600) // ~500 ms
+    scheduler.advance(1_200) // ~1 s
+    scheduler.advance(2_400) // ~2 s
+    val attempts = backend.connections.size
+    assertTrue("attempts=$attempts", attempts in 3..5)
+    scheduler.advance(1_000) // next delay is ~4 s: no new attempt yet
+    assertEquals(attempts, backend.connections.size)
+    backend.offline = false
+    client.onNetworkAvailable()
+    scheduler.runUntilIdle()
+    assertEquals(Connectivity.CONNECTED, listener.connectivity.last())
+  }
+
+  @Test
+  fun `duplicate delivery is harmless and out-of-order is resent from the expected sequence`() {
+    startConnected()
+    backend.withholdAcks = true
+    send(2)
+    // The server only kept chunk 1 (for example a frame lost on a replaced socket).
+    stream().lastAccepted = 1
+    stream().accepted.removeAt(1)
+    backend.current!!.reply("stream.warning", "code" to "sequence_not_contiguous", "expected_seq" to 2L)
+    scheduler.runUntilIdle()
+    backend.withholdAcks = false
+    send(1)
+    assertEquals(listOf(1L, 2L, 3L), stream().accepted.map { it.first })
+    assertEquals(0, client.bufferedBytes)
+    // A duplicate ack for an old sequence changes nothing.
+    backend.current!!.reply("audio.ack", "last_accepted_sequence" to 1L)
+    scheduler.runUntilIdle()
+    send(1)
+    assertEquals(listOf(1L, 2L, 3L, 4L), stream().accepted.map { it.first })
+  }
+
+  @Test
+  fun `audio evicted from the replay window while offline becomes one reported gap`() {
+    newClient(replayBytes = 3_000) // three chunks
+    startConnected()
+    send(2)
+    backend.offline = true
+    backend.current!!.drop()
+    scheduler.runUntilIdle()
+    send(5) // chunks at 200..600 ms; the first two are evicted
+    assertEquals(1, listener.gapsOpened.size)
+    assertTrue(3_000 >= client.bufferedBytes)
+    backend.offline = false
+    client.onNetworkAvailable()
+    scheduler.runUntilIdle()
+    assertEquals(1, listener.gapsClosed.size)
+    val gap = stream().gaps.values.single()
+    assertEquals("network_loss", gap.str("reason"))
+    assertEquals(200L, gap.long("start_offset_ms"))
+    assertEquals(400L, gap.long("end_offset_ms"))
+    // Sequence stays contiguous for the server; only retained audio is sent, at its offsets.
+    assertEquals((1L..5L).toList(), stream().accepted.map { it.first })
+    assertEquals(listOf(0L, 100L, 400L, 500L, 600L), stream().accepted.map { it.second })
+  }
+
+  @Test
+  fun `client gap reports are resent until acknowledged and updated with their end`() {
+    startConnected()
+    backend.offline = true
+    backend.current!!.drop()
+    scheduler.runUntilIdle()
+    client.reportGap(ClientGap("g-1", GapReason.OS_INTERRUPTION, 1_000, null))
+    client.reportGap(ClientGap("g-1", GapReason.OS_INTERRUPTION, 1_000, 4_000))
+    backend.offline = false
+    client.onNetworkAvailable()
+    scheduler.runUntilIdle()
+    val gap = stream().gaps.getValue("g-1")
+    assertEquals(4_000L, gap.long("end_offset_ms"))
+    assertEquals(1, backend.connections.last().texts.count { it.str("type") == "capture.gap" })
+  }
+
+  @Test
+  fun `expired stream starts a visibly separate stream only while capture runs`() {
+    startConnected()
+    send(3)
+    backend.current!!.drop()
+    scheduler.runUntilIdle()
+    stream().status = "expired"
+    send(2)
+    scheduler.advance(1_000)
+    assertEquals(1, listener.replaced.size)
+    val (old, new) = listener.replaced.single()
+    assertEquals("s-1", old)
+    assertNotEquals("s-1", new)
+    val replacement = stream(new)
+    assertEquals("s-1", replacement.continues)
+    // Fresh anchor at the current capture position, never the stale one.
+    assertEquals(session.anchorUtcMs + 500, replacement.anchorUtcMs)
+    // Buffered audio from before the new anchor is not back-filled; new audio flows from seq 1.
+    assertTrue(replacement.accepted.isEmpty())
+    send(1)
+    assertEquals(listOf(1L to 0L), replacement.accepted)
+    assertEquals(listOf(1L, 2L, 3L), stream("s-1").accepted.map { it.first })
+  }
+
+  @Test
+  fun `expired stream is not restarted when capture is no longer running`() {
+    startConnected()
+    listener.captureRunning = false
+    backend.current!!.drop()
+    scheduler.runUntilIdle()
+    stream().status = "expired"
+    scheduler.advance(1_000)
+    assertEquals(listOf(TerminalReason.EXPIRED), listener.terminal)
+    assertTrue(listener.replaced.isEmpty())
+    scheduler.advance(60_000)
+    assertEquals(2, backend.connections.size) // no further attempts
+  }
+
+  @Test
+  fun `remote end and already-active are terminal and never retried`() {
+    startConnected()
+    backend.current!!.serverClose(CloseReason.STREAM_ENDED)
+    scheduler.advance(60_000)
+    assertEquals(listOf(TerminalReason.ENDED_REMOTELY), listener.terminal)
+    assertEquals(1, backend.connections.size)
+
+    newClient()
+    backend.rejectStartWith = "stream_already_active"
+    startConnected()
+    scheduler.advance(60_000)
+    assertEquals(listOf(TerminalReason.ALREADY_ACTIVE), listener.terminal)
+    assertEquals(1, backend.connections.size)
+  }
+
+  @Test
+  fun `auth expiry reconnects with a fresh token and rejected tokens eventually stop`() {
+    startConnected()
+    backend.current!!.serverClose(CloseReason.AUTH_EXPIRED)
+    scheduler.advance(1_000)
+    assertEquals(Connectivity.CONNECTED, listener.connectivity.last())
+    assertTrue(tokens.requests.last()) // forced refresh after expiry
+    assertTrue(listener.terminal.isEmpty())
+
+    // Tokens that the server keeps rejecting: give up after the configured attempts.
+    backend.validTokens.clear()
+    backend.current!!.serverClose(CloseReason.AUTH_FAILED)
+    scheduler.advance(120_000)
+    assertEquals(listOf(TerminalReason.AUTH_FAILED), listener.terminal)
+  }
+
+  @Test
+  fun `no token available keeps buffering without connecting`() {
+    startConnected()
+    tokens.token = null
+    backend.current!!.serverClose(CloseReason.AUTH_EXPIRED)
+    scheduler.advance(5_000)
+    assertEquals(1, backend.connections.size)
+    assertTrue("auth_token_unavailable" in listener.warnings)
+    send(2)
+    assertEquals(2_000, client.bufferedBytes)
+    tokens.token = "tok-1"
+    client.onTokenUpdated("tok-1")
+    scheduler.runUntilIdle()
+    assertEquals(listOf(1L, 2L), stream().accepted.map { it.first })
+  }
+
+  @Test
+  fun `re-authenticates in band before the token expires`() {
+    backend.tokenLifetimeMs = 300_000
+    startConnected()
+    scheduler.advance(239_000)
+    assertTrue(backend.current!!.texts.none { it.str("type") == "stream.reauth" })
+    scheduler.advance(2_000)
+    val reauth = backend.current!!.texts.single { it.str("type") == "stream.reauth" }
+    assertEquals("tok-1", reauth.str("token"))
+    assertEquals(1, backend.connections.size) // same socket
+  }
+
+  @Test
+  fun `pause is sent after buffered audio and resume continues the sequence`() {
+    newClient(maxInFlight = 2)
+    startConnected()
+    backend.withholdAcks = true
+    send(4)
+    client.pause()
+    scheduler.runUntilIdle()
+    assertTrue(backend.current!!.texts.none { it.str("type") == "stream.pause" })
+    backend.withholdAcks = false
+    backend.current!!.reply("audio.ack", "last_accepted_sequence" to 2L)
+    scheduler.runUntilIdle()
+    val types = backend.current!!.texts.map { it.str("type") }
+    assertTrue("stream.pause" in types)
+    assertEquals("paused", stream().status)
+    assertEquals((1L..4L).toList(), stream().accepted.map { it.first })
+    client.resume()
+    scheduler.runUntilIdle()
+    send(1)
+    assertEquals("active", stream().status)
+    assertEquals((1L..5L).toList(), stream().accepted.map { it.first })
+  }
+
+  @Test
+  fun `a paused stream stays paused across a reconnect`() {
+    startConnected()
+    client.pause()
+    scheduler.runUntilIdle()
+    backend.current!!.drop()
+    scheduler.advance(1_000)
+    assertEquals("paused", stream().status)
+    assertTrue(backend.current!!.texts.none { it.str("type") == "stream.resume" })
+  }
+
+  @Test
+  fun `finish drains audio and ends the stream`() {
+    startConnected()
+    send(3)
+    var result: TerminalReason? = null
+    client.finish { result = it }
+    scheduler.runUntilIdle()
+    assertEquals(TerminalReason.ENDED, result)
+    assertEquals("ended", stream().status)
+    assertEquals(listOf(1L, 2L, 3L), stream().accepted.map { it.first })
+    assertEquals(0, client.bufferedBytes)
+  }
+
+  @Test
+  fun `finish while unreachable gives up after the drain timeout and keeps no audio`() {
+    startConnected()
+    backend.offline = true
+    backend.current!!.drop()
+    scheduler.runUntilIdle()
+    send(2)
+    var result: TerminalReason? = null
+    client.finish { result = it }
+    scheduler.advance(11_000)
+    assertEquals(TerminalReason.DRAIN_TIMEOUT, result)
+    assertEquals(0, client.bufferedBytes)
+  }
+
+  @Test
+  fun `an unconfirmed start is resumed, and restarted as new if it never committed`() {
+    client.start(session)
+    // Drop the connection right after the start was sent, before the server committed it.
+    backend.rejectStartWith = "drop"
+    scheduler.runUntilIdle()
+    assertTrue(backend.streams.isEmpty())
+    scheduler.advance(1_000)
+    // Second attempt resumed, got stream_not_found, third attempt started as new.
+    val starts = backend.sentText.filter { it.str("type") == "stream.start" }.map { it["resume"] }
+    assertEquals(listOf(false, true, false), starts)
+    assertEquals("active", stream().status)
+  }
+
+  @Test
+  fun `closing releases all audio and ignores late callbacks`() {
+    startConnected()
+    send(1)
+    client.abort()
+    scheduler.runUntilIdle()
+    assertEquals(0, client.bufferedBytes)
+    backend.connections[0].reply("transcript.final", "message_id" to "m")
+    scheduler.runUntilIdle()
+    assertTrue(listener.finals.isEmpty())
+    assertNull(backend.current)
+    assertFalse(backend.connections[0].open)
+  }
+
+  @Test
+  fun `finals and partials are forwarded with their server ids`() {
+    startConnected()
+    backend.current!!.reply("transcript.partial", "text" to "hel", "provisional" to true)
+    backend.current!!.reply(
+      "transcript.final",
+      "message_id" to "m-1",
+      "conversation_id" to "c-1",
+      "text" to "hello",
+      "started_at" to "2026-11-26T10:00:00.250000+00:00",
+      "ended_at" to "2026-11-26T10:00:01+00:00",
+      "timestamp_source" to "provider_offsets",
+    )
+    scheduler.runUntilIdle()
+    assertEquals(listOf("hel"), listener.partials)
+    assertEquals("m-1", listener.finals.single().messageId)
+  }
+}
+
+class ProtocolTest {
+  @Test
+  fun `parses python isoformat timestamps with microseconds and offsets`() {
+    val base = Protocol.parseIsoUtcMs("2026-11-26T10:00:00+00:00")!!
+    assertEquals(base + 123, Protocol.parseIsoUtcMs("2026-11-26T10:00:00.123456+00:00"))
+    assertEquals(base, Protocol.parseIsoUtcMs("2026-11-26T15:30:00+05:30"))
+    assertEquals(base, Protocol.parseIsoUtcMs("2026-11-26T10:00:00Z"))
+    assertNull(Protocol.parseIsoUtcMs("not a time"))
+  }
+
+  @Test
+  fun `json round trip escapes control characters and unicode`() {
+    val text = Json.encode(mapOf("t" to "a\"b\\c\n\u0001\u0BA4"))
+    @Suppress("UNCHECKED_CAST") val back = Json.parse(text) as Map<String, Any?>
+    assertEquals("a\"b\\c\n\u0001\u0BA4", back["t"])
+  }
+
+  @Test
+  fun `unknown or wrong-schema messages are ignored`() {
+    assertEquals(ServerMessage.Unknown, ServerMessage.parse("{\"schema_version\":2,\"type\":\"audio.ack\"}"))
+    assertEquals(ServerMessage.Unknown, ServerMessage.parse("not json"))
+    assertEquals(ServerMessage.Unknown, ServerMessage.parse("{\"schema_version\":1,\"type\":\"future.thing\"}"))
+  }
+}
