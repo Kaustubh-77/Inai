@@ -68,6 +68,9 @@ class FakeBackend(private val scheduler: FakeScheduler) {
   var offline = false
   /** Set to drop acks for chunks (simulates a slow server). */
   var withholdAcks = false
+  /** Set to delay acknowledgement of capture.gap reports. */
+  var withholdGapAcks = false
+  var lastGapEventId: String? = null
   /** Server responses to make on start: null = normal. */
   var rejectStartWith: String? = null
 
@@ -182,7 +185,8 @@ class FakeBackend(private val scheduler: FakeScheduler) {
         }
         "capture.gap" -> {
           stream!!.gaps[m.str("client_gap_id")!!] = m
-          reply("audio.ack", "in_reply_to" to m.str("event_id"))
+          lastGapEventId = m.str("event_id")
+          if (!withholdGapAcks) reply("audio.ack", "in_reply_to" to m.str("event_id"))
         }
         "stream.end" -> {
           stream!!.status = "ended"

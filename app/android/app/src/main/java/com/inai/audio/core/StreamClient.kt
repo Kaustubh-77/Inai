@@ -416,6 +416,8 @@ class StreamClient(
         syncPause()
         pump()
       }
+      // The acknowledged gap or control may have been the last thing a stop was waiting for.
+      maybeSendEnd()
       return
     }
     val last = ack.lastAcceptedSequence ?: return

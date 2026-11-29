@@ -338,6 +338,23 @@ class StreamClientTest {
   }
 
   @Test
+  fun `finish waits for an unacknowledged gap report and then ends`() {
+    startConnected()
+    send(2)
+    backend.withholdGapAcks = true
+    client.reportGap(ClientGap("g-2", GapReason.OS_INTERRUPTION, 50, 150))
+    var result: TerminalReason? = null
+    client.finish { result = it }
+    scheduler.runUntilIdle()
+    assertNull(result) // end is not sent while the gap report is unacknowledged
+    backend.withholdGapAcks = false
+    backend.current!!.reply("audio.ack", "in_reply_to" to backend.lastGapEventId)
+    scheduler.runUntilIdle()
+    assertEquals(TerminalReason.ENDED, result)
+    assertEquals("ended", stream().status)
+  }
+
+  @Test
   fun `finish drains audio and ends the stream`() {
     startConnected()
     send(3)
