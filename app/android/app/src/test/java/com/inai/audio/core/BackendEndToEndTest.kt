@@ -5,7 +5,9 @@ import com.inai.audio.transport.OkHttpTransport
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,6 +35,7 @@ class BackendEndToEndTest {
   private val terminals = CopyOnWriteArrayList<TerminalReason>()
   private val replaced = CopyOnWriteArrayList<Pair<String, String>>()
   private val connectivity = CopyOnWriteArrayList<Connectivity>()
+  private val segmentsOpened = CopyOnWriteArrayList<Pair<String, String>>()
   @Volatile private var capturing = true
 
   @Before
@@ -87,6 +90,10 @@ class BackendEndToEndTest {
         override fun onTerminal(streamId: String, reason: TerminalReason) {
           terminals.add(reason)
         }
+
+        override fun onSegmentOpened(streamId: String, conversationId: String, source: String) {
+          segmentsOpened.add(conversationId to source)
+        }
       },
     )
 
@@ -124,6 +131,15 @@ class BackendEndToEndTest {
     OkHttpTransport.sharedClient.newCall(request).execute().use { response ->
       assertEquals(200, response.code)
       return Json.parse(response.body!!.string()) as Map<String, Any?>
+    }
+  }
+
+  @Suppress("UNCHECKED_CAST")
+  private fun http(method: String, path: String, body: String? = null): Pair<Int, Map<String, Any?>> {
+    val builder = Request.Builder().url("$base$path").header("Authorization", "Bearer $tokenValue")
+    if (body != null) builder.method(method, body.toRequestBody("application/json".toMediaType()))
+    OkHttpTransport.sharedClient.newCall(builder.build()).execute().use { response ->
+      return response.code to (Json.parse(response.body!!.string()) as Map<String, Any?>)
     }
   }
 
@@ -216,5 +232,37 @@ class BackendEndToEndTest {
     first.finish { done = it }
     waitFor(what = "end") { done != null }
     assertEquals(TerminalReason.ENDED, done)
+  }
+
+  @Test
+  fun `full-day stream opens conversations lazily and applies a manual boundary once`() {
+    val dayId = UUID.randomUUID().toString()
+    val (created, _) =
+      http("POST", "/v1/day-sessions", "{\"id\":\"$dayId\",\"local_date\":\"2026-11-26\",\"timezone\":\"Asia/Kolkata\"}")
+    assertEquals(201, created)
+    val c = client()
+    c.start(session(UUID.randomUUID().toString()).copy(conversationId = null, daySessionId = dayId))
+    waitFor(what = "connected") { Connectivity.CONNECTED in connectivity }
+    speech(c, 3)
+    waitFor(what = "first segment and final") { segmentsOpened.size == 1 && finals.size >= 1 }
+
+    // Manual New conversation at the current chunk edge; the next speech opens segment 2.
+    c.requestBoundary(manual = true, atOffsetMs = offset)
+    speech(c, 3)
+    waitFor(what = "second segment and final") { segmentsOpened.size == 2 && finals.size >= 2 }
+    assertEquals(listOf("auto_segment", "manual_segment"), segmentsOpened.map { it.second })
+    assertEquals(segmentsOpened[1].first, finals.last().conversationId)
+
+    var done: TerminalReason? = null
+    c.finish { done = it }
+    waitFor(what = "end") { done != null }
+    assertEquals(TerminalReason.ENDED, done)
+
+    val (status, day) = http("GET", "/v1/day-sessions/$dayId")
+    assertEquals(200, status)
+    assertEquals("stopping the stream completes the day", "completed", day["status"])
+    val conversations = (day["conversations"] as List<*>).map { it as Map<*, *> }
+    assertEquals(segmentsOpened.map { it.first }, conversations.map { it["id"] })
+    assertTrue(conversations.all { (it["message_count"] as Number).toInt() >= 1 })
   }
 }

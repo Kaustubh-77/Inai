@@ -24,7 +24,7 @@ import uvicorn
 from tests.e2e.fake_stream_server import build, cleanup
 
 PORT = 8765
-EXPECTED_TESTS = 3
+EXPECTED_TESTS = 4
 APP_ANDROID = Path(__file__).resolve().parents[3] / "app" / "android"
 REPORT = (
     APP_ANDROID
