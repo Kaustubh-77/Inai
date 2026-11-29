@@ -75,6 +75,9 @@ class Settings:
     maintenance_interval_s: float = 3600.0
     sync_page_limit: int = 500
     search_page_limit: int = 50
+    # Planned provider rotation starts this long before the adapter's max session duration
+    # (capped at a quarter of it). Applies only when the adapter declares a limit (T2.5).
+    rotation_margin_s: float = 10.0
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -96,4 +99,5 @@ class Settings:
             tombstone_retention_days=_positive_int(e, "INAI_TOMBSTONE_RETENTION_DAYS", 30),
             deleted_account_guard_hours=_positive_int(e, "INAI_DELETED_ACCOUNT_GUARD_HOURS", 24),
             maintenance_interval_s=_positive_float(e, "INAI_MAINTENANCE_INTERVAL_S", 3600.0),
+            rotation_margin_s=_positive_float(e, "INAI_ROTATION_MARGIN_S", 10.0),
         )

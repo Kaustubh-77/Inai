@@ -10,6 +10,7 @@ database state (checkpoints, CAS transitions) is correct across instances regard
 """
 
 import asyncio
+import collections
 import contextlib
 import datetime as dt
 import uuid
@@ -105,6 +106,11 @@ class ProviderSession:
     asr: AsrSession
     index: ChunkIndex = field(default_factory=ChunkIndex)
     task: asyncio.Task[None] | None = None
+    # Rotation bookkeeping (T2.5): provider audio sent and when audio was last sent.
+    audio_ms: int = 0
+    last_sent_at: dt.datetime | None = None
+    # After a forced rotation: finals ending at or before this time duplicate the overlap.
+    overlap_until: dt.datetime | None = None
 
 
 @dataclass
@@ -121,6 +127,24 @@ class StreamRuntime:
     # Streams whose open gaps are closed by the first audio accepted on this attachment.
     close_gaps_on_first_audio: list[uuid.UUID] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # Most recent chunks (seq, offset, duration, speech, payload), bounded by the provider's
+    # rotation overlap. In memory only; replayed into a new session after a forced rotation.
+    recent: collections.deque[tuple[int, int, int, bool, bytes]] = field(
+        default_factory=collections.deque
+    )
+    recent_ms: int = 0
+
+    def remember(self, chunk: tuple[int, int, int, bool, bytes], overlap_ms: int) -> None:
+        if overlap_ms <= 0:
+            return
+        self.recent.append(chunk)
+        self.recent_ms += chunk[2]
+        while self.recent and self.recent_ms - self.recent[0][2] >= overlap_ms:
+            self.recent_ms -= self.recent.popleft()[2]
+
+    def forget_recent(self) -> None:
+        self.recent.clear()
+        self.recent_ms = 0
 
     async def stop_provider(self, *, flush: bool) -> None:
         """Finish (delivering pending finals) or abort the current provider session."""

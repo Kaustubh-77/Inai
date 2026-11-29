@@ -35,6 +35,11 @@ class FakeAsrConfig:
     supports_segment_offsets: bool = True
     audio_formats: tuple[str, ...] = ("fake/any",)
     fail_after_chunks: int | None = None
+    # Simulated provider limits (T2.5). The fake fails a session that exceeds its maximum
+    # duration, as a real provider would; the server must rotate before that happens.
+    max_session_duration_s: float | None = None
+    idle_timeout_s: float | None = None
+    rotation_overlap_ms: int = 0
     opened_sessions: list["FakeAsrSession"] = field(default_factory=list)
 
 
@@ -54,6 +59,7 @@ class FakeAsrSession:
         self._received = 0
         self.closed = False
         self.aborted = False
+        self.limit_exceeded = False
 
     @property
     def chunks_received(self) -> int:
@@ -97,6 +103,12 @@ class FakeAsrSession:
             and self._received > self._config.fail_after_chunks
         ):
             self._queue.put_nowait(AsrError("fake_failure"))
+            self.closed = True
+            return
+        limit = self._config.max_session_duration_s
+        if limit is not None and self._provider_ms + chunk.duration_ms > limit * 1000:
+            self.limit_exceeded = True
+            self._queue.put_nowait(AsrError("session_limit_exceeded"))
             self.closed = True
             return
         start = self._provider_ms
@@ -157,6 +169,9 @@ class FakeAsrProvider:
             supports_partials=self.config.supports_partials,
             supports_segment_offsets=self.config.supports_segment_offsets,
             audio_formats=self.config.audio_formats,
+            max_session_duration_s=self.config.max_session_duration_s,
+            idle_timeout_s=self.config.idle_timeout_s,
+            rotation_overlap_ms=self.config.rotation_overlap_ms,
         )
 
     async def open_session(self, provider_locale: str, audio_format: str) -> FakeAsrSession:

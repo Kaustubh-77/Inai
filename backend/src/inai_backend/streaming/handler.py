@@ -41,6 +41,7 @@ from inai_backend.streaming.protocol import (
     server_message,
 )
 from inai_backend.streaming.registry import Outbound, ProviderSession, StreamRuntime
+from inai_backend.streaming.rotation import Rotation, RotationLimits, decide
 from inai_backend.streaming.timeline import Anchor, map_final
 
 log = logging.getLogger(__name__)
@@ -396,8 +397,40 @@ class StreamConnection:
         payload: bytes,
     ) -> None:
         current = runtime.provider_session
+        caps = self.provider.capabilities
+        limits = RotationLimits(
+            max_session_ms=int(caps.max_session_duration_s * 1000)
+            if caps.max_session_duration_s
+            else None,
+            idle_timeout_ms=int(caps.idle_timeout_s * 1000) if caps.idle_timeout_s else None,
+            margin_ms=int(self.s.settings.rotation_margin_s * 1000),
+            overlap_ms=caps.rotation_overlap_ms,
+        )
+        now = self.now()
+        replay: list[tuple[int, int, int, bool, bytes]] = []
+        if current is not None:
+            idle_ms = (
+                (now - current.last_sent_at).total_seconds() * 1000 if current.last_sent_at else 0.0
+            )
+            action = decide(
+                limits,
+                session_audio_ms=current.audio_ms,
+                idle_ms=idle_ms,
+                chunk_ms=duration,
+                speech=speech,
+            )
+            if action is not Rotation.NONE:
+                log.info("provider_rotation reason=%s", action.value)
+                if action is Rotation.FORCED:
+                    replay = list(runtime.recent)
+                await runtime.stop_provider(flush=True)
+                runtime.forget_recent()
+                current = None
+                if action is Rotation.PLANNED:
+                    return  # rotate at silence: the next speech chunk opens a new session
+        runtime.remember((seq, offset, duration, speech, payload), limits.overlap_ms)
         if current is None:
-            if not speech:
+            if not speech and not replay:
                 return  # a provider session opens on the first speech chunk
             user_id, stream_id = runtime.user_id, runtime.stream_id
             try:
@@ -412,9 +445,30 @@ class StreamConnection:
                 return
             ordinal = await self.db(lambda s: service.open_provider_session(s, user_id, stream_id))
             current = ProviderSession(ordinal=ordinal, asr=asr)
+            if replay:
+                # Finals of this session that end within the replayed audio duplicate the
+                # previous session's results for the same speech.
+                current.overlap_until = runtime.anchor.at(offset)
             runtime.provider_session = current
             current.task = asyncio.create_task(_consume(self.s, runtime, current))
+            for r_seq, r_offset, r_duration, r_speech, r_payload in replay:
+                await self._send_to_session(
+                    current, r_seq, r_offset, r_duration, r_speech, r_payload
+                )
+        await self._send_to_session(current, seq, offset, duration, speech, payload)
+
+    async def _send_to_session(
+        self,
+        current: ProviderSession,
+        seq: int,
+        offset: int,
+        duration: int,
+        speech: bool,
+        payload: bytes,
+    ) -> None:
         current.index.add(seq, offset, duration)
+        current.audio_ms += duration
+        current.last_sent_at = self.now()
         try:
             await current.asr.send_audio(AudioChunk(seq, offset, duration, speech, payload))
         except AsrError as exc:
@@ -513,6 +567,10 @@ async def _consume(services: Services, runtime: StreamRuntime, current: Provider
             timing = map_final(
                 current.index, runtime.anchor, result.start_ms, result.end_ms, services.clock.now()
             )
+            if current.overlap_until is not None and timing.ended_at <= current.overlap_until:
+                # Re-recognised overlap after a forced rotation: already transcribed.
+                log.info("rotation_overlap_final_dropped")
+                continue
             key = f"{current.ordinal}:{result.result_ordinal}"
             persisted = await run_in_threadpool(
                 services.db.run,

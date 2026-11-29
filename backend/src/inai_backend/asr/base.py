@@ -20,6 +20,8 @@ class ProviderCapabilities:
     audio_formats: tuple[str, ...]
     max_session_duration_s: float | None = None
     idle_timeout_s: float | None = None
+    # Audio replayed into a new session after a forced rotation, to avoid cutting words. 0: off.
+    rotation_overlap_ms: int = 0
 
 
 @dataclass(frozen=True)
