@@ -1,6 +1,7 @@
 """Stream recovery: expiry/resume compare-and-set race, provider failure gaps (A11, design 8)."""
 
 import datetime as dt
+import time
 import uuid
 
 from inai_backend.db.session import Database
@@ -19,10 +20,17 @@ def _disconnected_stream(h: Harness) -> tuple[uuid.UUID, uuid.UUID]:
     user_id = h.scalar(
         "SELECT user_id FROM stream_checkpoints WHERE client_stream_id = :s", s=stream_id
     )
-    assert (
-        h.scalar("SELECT status FROM stream_checkpoints WHERE client_stream_id = :s", s=stream_id)
-        == "reconnect_pending"
-    )
+    # The server records the disconnect asynchronously after the socket closes.
+    deadline = time.monotonic() + 5
+    status = None
+    while time.monotonic() < deadline:
+        status = h.scalar(
+            "SELECT status FROM stream_checkpoints WHERE client_stream_id = :s", s=stream_id
+        )
+        if status == "reconnect_pending":
+            break
+        time.sleep(0.05)
+    assert status == "reconnect_pending"
     return user_id, stream_id
 
 

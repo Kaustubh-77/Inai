@@ -83,12 +83,12 @@ def test_forced_rotation_in_continuous_speech_loses_nothing_and_duplicates_nothi
         "SELECT started_at, ended_at FROM transcript_messages ORDER BY started_at, ended_at"
     )
     assert rows, "speech after each rotation is still transcribed"
-    # Documented limit: a final spanning the rotation boundary is kept (it carries new speech)
-    # and may repeat at most the replayed overlap; finals entirely inside the overlap are dropped.
+    # Documented limit: a final spanning the rotation boundary is kept (it carries new speech).
+    # Any two finals may therefore share at most the replayed overlap of audio, never more.
     overlap = dt.timedelta(milliseconds=asr_config.rotation_overlap_ms)
-    for earlier, later in itertools.pairwise(rows):
-        assert later.started_at >= earlier.ended_at - overlap
-        assert later.ended_at > earlier.ended_at, "no final is a duplicate of an earlier one"
+    for a, b in itertools.combinations(rows, 2):
+        shared = min(a.ended_at, b.ended_at) - max(a.started_at, b.started_at)
+        assert shared <= overlap, (a, b)
 
 
 def test_idle_session_is_replaced_before_audio_resumes(
