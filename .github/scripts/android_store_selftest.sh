@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Runs on the emulator (called by android-emulator-runner). Drives the debuggable app through the
+# encrypted-store self-test phases and inspects the database files on disk from outside the app.
+# Synthetic data only. The wrapped key file is never printed.
+set -uo pipefail
+
+PKG=com.inai
+APK=app/android/app/build/outputs/apk/debug/app-debug.apk
+ENC_DB=databases/inai-local-store.db
+PLAIN_DB=databases/inai-selftest-plain-control.db
+KEY_FILE=no_backup/inai_local_store.key
+MARKER=INAI_SELFTEST_MARKER_7f3a9c51
+LOG=selftest-results.txt
+: > "$LOG"
+FAILED=0
+
+note() { echo "$*" | tee -a "$LOG"; }
+fail() { FAILED=1; note "FAIL|$*"; echo "::error title=store-selftest::$*"; }
+pass() { note "PASS|$*"; }
+
+on_device() { adb exec-out "run-as $PKG sh -c '$1'"; }
+
+run_phase() {
+  local phase=$1
+  adb logcat -c
+  adb shell am force-stop "$PKG"
+  adb shell am start -n "$PKG/.MainActivity" --es inai.selftest "$phase" > /dev/null
+  local done=0
+  for _ in $(seq 1 120); do
+    if adb logcat -d | grep -q "INAI_SELFTEST_DONE|$phase|"; then done=1; break; fi
+    sleep 2
+  done
+  adb logcat -d | grep -a "INAI_SELFTEST" | sed 's/^.*INAI_SELFTEST/INAI_SELFTEST/' | tee -a "$LOG"
+  if adb logcat -d | grep -a -q "FATAL EXCEPTION"; then
+    fail "$phase: the app crashed"
+    adb logcat -d -s AndroidRuntime:E | head -n 40 | sed 's/^/    /'
+  fi
+  if [ "$done" -ne 1 ]; then fail "$phase: no result within 240 s"; return; fi
+  if adb logcat -d | grep -a -q "INAI_SELFTEST|$phase|.*|FAIL|"; then fail "$phase: a check failed"; fi
+  if ! adb logcat -d | grep -a -q "INAI_SELFTEST_DONE|$phase|failures=0"; then fail "$phase: failures reported"; else pass "$phase: all in-app checks passed"; fi
+}
+
+adb install -r "$APK" > /dev/null || { fail "could not install the APK"; exit 1; }
+
+# 1. Create the encrypted store, write a marker, reopen.
+run_phase store-write
+
+# 2. Inspect the files on disk from outside the app.
+adb shell "run-as $PKG ls -l databases no_backup" | sed 's/^/    /'
+HEADER=$(on_device "head -c 16 $ENC_DB" | xxd -p | tr -d '\n')
+if [ "$HEADER" = "53514c69746520666f726d6174203300" ]; then
+  fail "the database file starts with the plaintext SQLite header"
+else
+  pass "the database file has no plaintext SQLite header"
+fi
+SIZE=$(on_device "wc -c < $ENC_DB" | tr -d '[:space:]')
+if [ "${SIZE:-0}" -ge 4096 ]; then pass "the encrypted database exists (${SIZE} bytes)"; else fail "the encrypted database is missing or empty (${SIZE:-none})"; fi
+# Control first: the same marker in an unkeyed database must be findable, or the grep proves nothing.
+CONTROL_HITS=$(on_device "cat ${PLAIN_DB}*" | grep -a -c "$MARKER" || true)
+if [ "${CONTROL_HITS:-0}" -ge 1 ]; then pass "control: the marker is visible in a plaintext database (the check can detect plaintext)"; else fail "control: the marker was not found in the plaintext control database"; fi
+ENC_HITS=$(on_device "cat ${ENC_DB}*" | grep -a -c "$MARKER" || true)
+if [ "${ENC_HITS:-0}" -eq 0 ]; then pass "the marker does not appear anywhere in the encrypted database or its journal files"; else fail "the marker is readable in the encrypted database files"; fi
+TABLE_HITS=$(on_device "cat ${ENC_DB}*" | grep -a -c "CREATE TABLE" || true)
+if [ "${TABLE_HITS:-0}" -eq 0 ]; then pass "no schema text is readable in the encrypted database files"; else fail "schema text is readable in the encrypted database files"; fi
+KEY_HEAD=$(on_device "head -c 2 $KEY_FILE" | xxd -p | tr -d '\n')
+if [ "${KEY_HEAD:0:2}" = "01" ]; then pass "the wrapped key file exists with format version 1 (a Keystore-wrapped key, not the raw key)"; else fail "the wrapped key file is missing or has an unexpected format"; fi
+if ! on_device "ls databases" | grep -q "inai-local-store.db"; then fail "the database is not in the app-private databases directory"; fi
+
+# 3. New process: persistence, wrong key, no key, key loss, wipe.
+run_phase store-verify
+
+# 4. Damage the wrapped key (flip the last byte of the GCM tag) and expect a fail-closed store.
+adb shell "run-as $PKG sh -c \"printf '\\377' | dd of=$KEY_FILE bs=1 seek=61 count=1 conv=notrunc 2>/dev/null\""
+run_phase store-corrupt
+
+# Final check that no plaintext database appeared after the failure paths.
+HEADER=$(on_device "head -c 16 $ENC_DB" | xxd -p | tr -d '\n')
+if [ "$HEADER" = "53514c69746520666f726d6174203300" ]; then fail "a plaintext database exists after the failure paths"; else pass "no plaintext database after the failure paths"; fi
+
+if [ "$FAILED" -ne 0 ]; then echo "STORE SELF-TEST FAILED"; exit 1; fi
+echo "STORE SELF-TEST PASSED"

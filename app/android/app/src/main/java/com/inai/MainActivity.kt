@@ -1,5 +1,7 @@
 package com.inai
 
+import android.content.pm.ApplicationInfo
+import android.os.Bundle
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
@@ -18,5 +20,15 @@ class MainActivity : ReactActivity() {
    * which allows you to enable New Architecture with a single boolean flags [fabricEnabled]
    */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
-      DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
+      object : DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled) {
+        /**
+         * Debuggable builds only: lets the CI emulator job start the store self-test (an intent
+         * extra naming the phase). Release builds never pass launch options.
+         */
+        override fun getLaunchOptions(): Bundle? {
+          val debuggable = (this@MainActivity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+          val phase = if (debuggable) this@MainActivity.intent?.getStringExtra("inai.selftest") else null
+          return phase?.let { Bundle().apply { putString("inaiSelfTest", it) } }
+        }
+      }
 }
