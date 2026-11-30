@@ -12,6 +12,7 @@
     "check": "tsc --noEmit && eslint . && jest"
   },
   "dependencies": {
+    "@op-engineering/op-sqlite": "19.0.6",
     "@react-native/new-app-screen": "0.88.1",
     "@react-navigation/native": "^7.5.2",
     "@react-navigation/native-stack": "^7.21.1",
@@ -35,14 +36,19 @@
     "@types/jest": "^29.5.13",
     "@types/react": "^19.2.0",
     "@types/react-test-renderer": "^19.1.0",
+    "@types/sql.js": "1.16.1",
     "eslint": "^8.19.0",
     "jest": "^29.6.3",
     "prettier": "2.8.8",
     "react-test-renderer": "19.3.0",
+    "sql.js": "1.17.0",
     "typescript": "^6.0.3"
   },
   "engines": {
     "node": ">= 22.11.0"
+  },
+  "op-sqlite": {
+    "sqlcipher": true
   },
   "codegenConfig": {
     "name": "InaiAudioEngineSpec",

@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { t } from '../i18n/strings';
 import { useApp } from '../state/AppContext';
@@ -19,6 +19,34 @@ export function SettingsScreen(): React.JSX.Element {
   const { services, prefs, update } = useApp();
   const [languages] = useAsync(() => services.api.languages(), [services.api]);
   const percent = Math.round(prefs.captionScale * 100);
+
+  const finishSignOut = async () => {
+    // Sign-out wipes the encrypted local store and its key (A12).
+    await services.localData?.wipe().catch(() => undefined);
+    await services.auth.signOut();
+    update({ previewWithoutAccount: false });
+  };
+
+  const signOut = async () => {
+    const unsynced = (await services.localData?.unsyncedCount()) ?? 0;
+    if (unsynced === 0) {
+      await finishSignOut();
+      return;
+    }
+    // Warn first: queued edits not yet on the server would be lost.
+    Alert.alert(
+      t('settings.signOutUnsyncedTitle'),
+      t('settings.signOutUnsynced', { count: unsynced }),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('settings.signOutAnyway'),
+          style: 'destructive',
+          onPress: () => void finishSignOut(),
+        },
+      ],
+    );
+  };
 
   return (
     <Screen testID="screen-settings">
@@ -95,10 +123,8 @@ export function SettingsScreen(): React.JSX.Element {
       <Button
         label={t('settings.signOut')}
         kind="danger"
-        onPress={() => {
-          void services.auth.signOut();
-          update({ previewWithoutAccount: false });
-        }}
+        onPress={() => void signOut()}
+        testID="settings-sign-out"
       />
     </Screen>
   );

@@ -63,6 +63,7 @@ function services(
     }),
     engine,
     streamUrl: 'wss://api.test/v1/stream',
+    localData: null,
   };
 }
 

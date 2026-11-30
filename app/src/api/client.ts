@@ -75,6 +75,83 @@ export interface DaySessionDetail extends DaySession {
   >;
 }
 
+/** Rows of `GET /v1/sync/changes` (server snake_case, as sent). */
+export interface SyncDay {
+  id: string;
+  local_date: string;
+  timezone: string;
+  status: string;
+  started_at: string | null;
+  ended_at: string | null;
+  sync_rev: number;
+}
+
+export interface SyncConversation {
+  id: string;
+  day_session_id: string | null;
+  local_date: string;
+  timezone: string;
+  title: string | null;
+  source: string;
+  status: string;
+  language: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  sync_rev: number;
+}
+
+export interface SyncMessage {
+  id: string;
+  conversation_id: string;
+  stream_id: string | null;
+  original_text: string;
+  edited_text: string | null;
+  edited_at: string | null;
+  language: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  timestamp_source: string;
+  sync_rev: number;
+}
+
+export interface SyncBookmark {
+  id: string;
+  message_id: string;
+  note: string | null;
+  sync_rev: number;
+}
+
+export interface SyncGap {
+  id: string;
+  conversation_id: string | null;
+  day_session_id: string | null;
+  stream_id: string | null;
+  reason: string;
+  started_at: string;
+  start_estimated: boolean;
+  ended_at: string | null;
+  end_estimated: boolean;
+  sync_rev: number;
+}
+
+export interface SyncTombstone {
+  entity_type: string;
+  entity_id: string;
+  merged_into_id: string | null;
+  sync_rev: number;
+}
+
+export interface SyncPage {
+  day_sessions: SyncDay[];
+  conversations: SyncConversation[];
+  messages: SyncMessage[];
+  bookmarks: SyncBookmark[];
+  capture_gaps: SyncGap[];
+  tombstones: SyncTombstone[];
+  next_cursor: number;
+  has_more: boolean;
+}
+
 export interface ApiClientOptions {
   baseUrl: string;
   getToken: TokenProvider;
@@ -161,6 +238,9 @@ export class ApiClient {
       }
       throw new ApiError(response.status, code, title, extra);
     }
+    if (response.status === 204) {
+      return undefined as T;
+    }
     return (await response.json()) as T;
   }
 
@@ -233,6 +313,60 @@ export class ApiClient {
       `/v1/day-sessions/${encodeURIComponent(id)}/end`,
       undefined,
       uuid(),
+    );
+  }
+
+  syncChanges(cursor: number): Promise<SyncPage> {
+    return this.request('GET', `/v1/sync/changes?cursor=${cursor}`);
+  }
+
+  /** Compare-and-set edit: `expected` is the edited text this device last saw (A4). */
+  editMessage(
+    id: string,
+    editedText: string | null,
+    expected: string | null,
+    idempotencyKey: string,
+  ): Promise<SyncMessage> {
+    return this.request(
+      'PATCH',
+      `/v1/transcript-messages/${encodeURIComponent(id)}`,
+      { edited_text: editedText, expected_edited_text: expected },
+      idempotencyKey,
+    );
+  }
+
+  renameConversation(
+    id: string,
+    title: string | null,
+    expected: string | null,
+    idempotencyKey: string,
+  ): Promise<SyncConversation> {
+    return this.request(
+      'PATCH',
+      `/v1/conversations/${encodeURIComponent(id)}`,
+      { title, expected_title: expected },
+      idempotencyKey,
+    );
+  }
+
+  putBookmark(
+    messageId: string,
+    idempotencyKey: string,
+  ): Promise<SyncBookmark> {
+    return this.request(
+      'PUT',
+      `/v1/transcript-messages/${encodeURIComponent(messageId)}/bookmark`,
+      {},
+      idempotencyKey,
+    );
+  }
+
+  deleteBookmark(messageId: string, idempotencyKey: string): Promise<void> {
+    return this.request(
+      'DELETE',
+      `/v1/transcript-messages/${encodeURIComponent(messageId)}/bookmark`,
+      undefined,
+      idempotencyKey,
     );
   }
 

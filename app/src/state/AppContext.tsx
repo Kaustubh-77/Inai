@@ -1,8 +1,9 @@
 /**
  * Application services and user preferences.
  *
- * Preferences live in memory for now; they move to the encrypted local store with T3.4
- * (Prompt 13). Services are injected so screens can be tested with fakes.
+ * Preferences live in memory for now (moving them into the encrypted store is a follow-up).
+ * Services are injected so screens can be tested with fakes. The encrypted local store opens
+ * for the signed-in account and closes when no one is signed in.
  */
 
 import React, {
@@ -17,6 +18,7 @@ import type { ApiClient } from '../api/client';
 import type { AuthService, AuthState } from '../auth/AuthService';
 import type { AppLanguageCode } from '../domain/types';
 import type { NativeAudioEngine } from '../native/engineTypes';
+import type { LocalData, LocalDataState } from '../store/LocalData';
 import { installTokenBridge } from './tokenBridge';
 import {
   CAPTION_SCALE,
@@ -31,6 +33,8 @@ export interface Services {
   engine: NativeAudioEngine;
   /** Backend WebSocket URL handed to the native engine; never contains a token. */
   streamUrl: string;
+  /** Encrypted offline store; null where it is not available (online-only). */
+  localData: LocalData | null;
 }
 
 export interface Preferences {
@@ -60,6 +64,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
 interface AppContextValue {
   services: Services;
   auth: AuthState;
+  local: LocalDataState;
   prefs: Preferences;
   palette: Palette;
   update: (patch: Partial<Preferences>) => void;
@@ -86,7 +91,26 @@ export function AppProvider({
     ...initialPreferences,
   });
 
+  const [local, setLocal] = useState<LocalDataState>(
+    () => services.localData?.state ?? { status: 'closed' },
+  );
+
   useEffect(() => services.auth.subscribe(setAuth), [services.auth]);
+  useEffect(
+    () => services.localData?.subscribe(setLocal),
+    [services.localData],
+  );
+  const uid = auth.status === 'signed_in' ? auth.user.uid : null;
+  useEffect(() => {
+    if (!services.localData) {
+      return;
+    }
+    if (uid) {
+      void services.localData.openFor(uid);
+    } else {
+      services.localData.close();
+    }
+  }, [services.localData, uid]);
   // The native engine asks for fresh tokens (re-auth before expiry, reconnects).
   useEffect(
     () => installTokenBridge(services.engine, services.auth),
@@ -97,6 +121,7 @@ export function AppProvider({
     () => ({
       services,
       auth,
+      local,
       prefs,
       palette: prefs.highContrast ? highContrast : standard,
       update: patch =>
@@ -109,7 +134,7 @@ export function AppProvider({
           return next;
         }),
     }),
-    [services, auth, prefs],
+    [services, auth, local, prefs],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

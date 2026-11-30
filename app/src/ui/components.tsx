@@ -11,6 +11,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type StyleProp,
   type ViewStyle,
@@ -226,6 +227,43 @@ export function Banner({
   );
 }
 
+/** Labelled text input; the label is visible and read by screen readers. */
+export function TextField({
+  label,
+  value,
+  onChangeText,
+  multiline = false,
+  testID,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  multiline?: boolean;
+  testID?: string;
+}): React.JSX.Element {
+  const { palette } = useApp();
+  return (
+    <View style={styles.field}>
+      <Text style={[styles.fieldLabel, { color: palette.text }]}>{label}</Text>
+      <TextInput
+        accessibilityLabel={label}
+        value={value}
+        onChangeText={onChangeText}
+        multiline={multiline}
+        testID={testID}
+        style={[
+          styles.fieldInput,
+          {
+            color: palette.text,
+            borderColor: palette.border,
+            backgroundColor: palette.surface,
+          },
+        ]}
+      />
+    </View>
+  );
+}
+
 export function Loading(): React.JSX.Element {
   const { palette } = useApp();
   return (
@@ -258,6 +296,15 @@ export function ErrorState({
 }
 
 const styles = StyleSheet.create({
+  field: { gap: 4 },
+  fieldLabel: { fontSize: 16, fontWeight: '700' },
+  fieldInput: {
+    borderWidth: 2,
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 18,
+    minHeight: TOUCH.min,
+  },
   fill: { flex: 1 },
   content: { padding: 16, gap: 16 },
   center: { alignItems: 'stretch', gap: 12, paddingVertical: 24 },

@@ -1,4 +1,4 @@
-# Inai — T0.2 Platform and Provider Validation
+﻿# Inai â€” T0.2 Platform and Provider Validation
 
 Date checked: **2026-11-25**. Desk research only. No provider account, credential, audio or API call was used. No decision in this document changes an approved architecture decision. Sarvam AI is an evaluation candidate only; **no provider is selected**.
 
@@ -27,9 +27,9 @@ Target languages: Tamil `ta`, Kannada `kn`, Malayalam `ml`, Telugu `te`, Hindi `
 | Timestamps / segment offsets | Not seen for realtime. The "which API to use" page says features such as timestamps differ by API. | [Unverified] |
 | Latency | No official figure seen. | [Unverified] |
 | Accuracy evidence | Sarvam reports ~19% WER for Saaras V3 on its IndicVoices benchmark (~22% for the earlier model), and says V3 supports streaming. A press piece says its performance claims cannot yet be independently verified. No per-language Tamil/Malayalam/Kannada/Telugu figures seen. An arXiv paper compares Saaras v3 as a baseline; its numbers were not read. | [Vendor claim] sarvam.ai blog; [Secondary] Hindu BusinessLine; [Unverified] per language |
-| Pricing | New verified users get ₹100 free credits. One competitor-hosted article says ₹30 per hour of STT billed per second, rounded up. Official STT price not seen. | [Official] credits; price [Secondary, Unverified] |
+| Pricing | New verified users get â‚¹100 free credits. One competitor-hosted article says â‚¹30 per hour of STT billed per second, rounded up. Official STT price not seen. | [Official] credits; price [Secondary, Unverified] |
 | Rate limits | An official "Credits & Rate Limits" page exists; limits are per account and shared with Speech-to-Text. Numbers not seen. | [Official excerpt]; values [Unverified] |
-| Session duration and idle limits | Not seen for realtime. (The Dictate API ends a turn after ~18–20 s of continuous speech with VAD endpointing, which is a different product.) | [Unverified] |
+| Session duration and idle limits | Not seen for realtime. (The Dictate API ends a turn after ~18â€“20 s of continuous speech with VAD endpointing, which is a different product.) | [Unverified] |
 | Regional availability / residency | Sarvam says inference runs in India for one product line (Indus); its Trust Center says it does not move data across borders unless asked and does not share data across tenants. Whether STT inference is India-only is not stated in what I saw. | [Official excerpt]; STT specifics [Unverified] |
 | Audio retention and deletion (STT) | Not found for STT. The only retention statement seen is for Document AI (45 days default; enterprise policy zero retention to one year), which does not apply to speech. Sarvam's public privacy policy excludes content processed for enterprise customers (governed by customer agreements). | [Official]; STT policy [Unverified] |
 | Use of customer audio for training | Not found. Trust Center says custom models trained on a customer's data stay in the customer's environment. No statement about default STT audio use. | [Unverified] |
@@ -106,7 +106,7 @@ Official evidence supports a meaningful comparison **only on data handling**: Go
 | SDK availability | React Native Firebase wraps the native Android and iOS Firebase SDKs directly. Native Kotlin and Swift SDKs are the underlying libraries. | [Official] rnfirebase.io |
 | Native access to the same session | Because the RN package wraps the native SDKs, a native module in the same app process should see the same signed-in user and be able to request an ID token. Not confirmed in docs. | **[Unverified inference]** |
 | Background token refresh | Not documented in what I saw. Developers report confusion about automatic refresh timing in React Native. | [Secondary] Stack Overflow; behaviour **[Unverified]** |
-| Server verification | The Admin SDK needs a service account to verify ID tokens. Python verification checks the issuer prefix `https://securetoken.google.com/`. A `clock_skew_seconds` option exists, limited to 0–60 s after a "Token used too early" issue. | [Official]; [Official source code on GitHub]; PR/issue |
+| Server verification | The Admin SDK needs a service account to verify ID tokens. Python verification checks the issuer prefix `https://securetoken.google.com/`. A `clock_skew_seconds` option exists, limited to 0â€“60 s after a "Token used too early" issue. | [Official]; [Official source code on GitHub]; PR/issue |
 | Revocation | The Admin SDK can revoke refresh tokens and check ID-token revocation; an ID token stays valid until expiry unless the check is performed. | [Official excerpt] manage-sessions |
 | First-message WebSocket auth and in-band re-auth | No Firebase-specific constraint found. Token in the first message avoids URL leakage; re-auth at under one hour is feasible because the ID token itself expires at one hour. | design reasoning; **[Unverified]** end to end |
 | Secure handling in native engine | Keep the token in memory only; request a fresh token from the Firebase SDK before expiry; never persist or log it. | recommendation |
@@ -116,7 +116,7 @@ Official evidence supports a meaningful comparison **only on data handling**: Go
 
 ---
 
-## D. SQLite options (no library selected, nothing installed)
+## D. SQLite options (op-sqlite + SQLCipher selected 2026-11-30; see D1)
 | Option | Encryption | FTS / search | Sync fit | Notes | Evidence |
 |---|---|---|---|---|---|
 | **op-sqlite** (op-engineering) | SQLCipher supported | FTS5 listed as a plugin | Plain SQLite; our own sync layer fits | JSI-based; New Architecture compatibility to confirm | [Official] package/docs excerpts |
@@ -133,6 +133,26 @@ Cross-cutting findings:
 - **Unicode normalisation:** SQLite does not normalise Unicode by itself; normalise to NFC in app code with shared test vectors (matches the approved design).
 - **Offline editing and sync:** all options store rows; the approved queue, compare-and-set and cursor sync are application-level, so any plain SQLite option fits.
 - **Shortlist for the spike (not a selection):** op-sqlite with SQLCipher, expo-sqlite with SQLCipher, one legacy library as a baseline.
+
+### D1. Selected: op-sqlite + SQLCipher (owner approval 2026-11-30). Gate evidence
+| Check | Result | Evidence |
+|---|---|---|
+| Version and maintenance | `@op-engineering/op-sqlite` **19.0.6**, pinned exactly; npm last modified 2026-11-23 | [Verified] `npm view`; package tarball inspected |
+| Licence | op-sqlite MIT. SQLCipher Community Edition (bundled source, `cpp/sqlcipher`) is BSD-style and needs its notice in the app's third-party notices. OpenSSL 3.x is Apache-2.0 (the Android AAR's POM still names the old OpenSSL/SSLeay licence, so the metadata is out of date) | [Verified] package `LICENSE`, Maven POM |
+| Bundled versions | SQLCipher **4.19.0**, SQLite **3.53.4** | [Verified] `cpp/sqlcipher/sqlite3.c` defines |
+| Key API | `open({ name, encryptionKey })`; native code calls `sqlite3_key_v2` (no `PRAGMA key` string building) | [Verified] `cpp/OPBridge.cpp` |
+| Native dependencies | Android: `io.github.ronickg:openssl:3.6.2-3` (prefab AAR from a personal fork of Google's ndkports; **supply-chain risk**: pinned by op-sqlite). **Mitigation (2026-12):** Gradle dependency verification is enforced for the whole Android build (pp/android/gradle/verification-metadata.xml, signatures plus sha256, with the key ring committed). The OpenSSL AAR, module and POM have explicit sha256 values that equal Maven Central's published checksums and the files downloaded and inspected locally; the AAR is signed by key 983CAC94D6092442850E0C5C43E9CCE06DB753B8, trusted for exactly this version. A tampered checksum was shown to fail the build. **Residual risk:** the binary is a prebuilt repackaging by one individual, not by the OpenSSL project, and was not rebuilt from source. The AAR contains OpenSSL 3.6.2 headers and libcrypto/libssl for four ABIs. Before release, decide whether to rebuild OpenSSL from source in CI. For 50 other artifacts the signing key was not on a key server, so those are checksum-only. iOS: CocoaPods `OpenSSL-Universal` | [Verified] `android/build.gradle`, `op-sqlite.podspec` |
+| React Native 0.88 / Android (minSdk 24, compileSdk 37, target 36, New Architecture) | Builds and links: codegen, CMake build with `OP_SQLITE_USE_SQLCIPHER`, APK contains `libop-sqlite.so` (with `sqlcipher_extra_init`, `cipher_version`, `sqlite3_key_v2`, `4.19.0`) and `libcrypto.so` | [Verified] local `assembleDebug` arm64-v8a, APK inspection |
+| Android runtime (open, encrypt, wrong key) | **Not run**: needs a device or emulator. Runtime guards in the app: `PRAGMA cipher_version` must be non-empty, a read must succeed with the key, and the file must not start with the plaintext SQLite header; otherwise the store is refused | **[Unverified]** |
+| iOS (podspec requires `min_ios_version_supported`; SQLCipher with `OpenSSL-Universal`; `iosSqlite` must stay off) | Cannot build or test: no macOS/Xcode | **[Unverified]** |
+| Conflicts | `use_frameworks!` forces embedded SQLite (breaks SQLCipher) unless op-sqlite is built static; no other SQLite package is installed | [Official] install docs |
+| Web | SQLCipher not supported on web (not a target) | [Official] |
+
+**Key protection.** Android: 32 random bytes from `SecureRandom`, wrapped with a non-exportable AES-256-GCM Android Keystore key (StrongBox where available, otherwise the TEE) and stored only in that wrapped form in `noBackupFilesDir`. iOS (written, not compiled): Keychain generic password, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, not synchronisable. The key is passed to SQLCipher in raw-key form (`x'<hex>'`, no KDF needed for a random key). op-sqlite's API takes the key from JavaScript, so it crosses into JS once per open, held in a local variable and never stored or logged. Removing that single crossing would require opening the database natively, which op-sqlite does not expose.
+
+**No fallback.** If the key store, SQLCipher or the key is unavailable, the app does not open a database: History and Detail work online-only and read-only, with an explanation. A store that cannot be decrypted (key lost, for example after a restore) is deleted natively together with its key, and a new empty encrypted store downloads again.
+
+**Tests.** JVM tests cover key wrapping, never storing plaintext, refusing to silently replace an unreadable key, deletion and the plaintext-header check. Jest covers every fail-closed path of the driver. Schema, queries, sync and screens run against real SQLite in Jest (sql.js, WebAssembly, unencrypted, test data only). Device verification of the encrypted file remains open.
 
 ---
 

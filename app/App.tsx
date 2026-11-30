@@ -16,6 +16,11 @@ import { config } from './src/config';
 import { createAudioEngine } from './src/native/engine';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { AppProvider, type Services } from './src/state/AppContext';
+import {
+  destroyEncryptedStore,
+  openEncryptedDriver,
+} from './src/store/encryptedDriver';
+import { LocalData } from './src/store/LocalData';
 
 function defaultAuth(): AuthService {
   // The Firebase implementation replaces this once a Firebase project exists.
@@ -25,14 +30,20 @@ function defaultAuth(): AuthService {
 }
 
 export function createServices(auth: AuthService = defaultAuth()): Services {
+  const api = new ApiClient({
+    baseUrl: config.apiBaseUrl,
+    getToken: () => auth.getIdToken(),
+  });
   return {
     auth,
-    api: new ApiClient({
-      baseUrl: config.apiBaseUrl,
-      getToken: () => auth.getIdToken(),
-    }),
+    api,
     engine: createAudioEngine(),
     streamUrl: config.streamUrl,
+    localData: new LocalData(
+      api,
+      () => openEncryptedDriver(),
+      () => destroyEncryptedStore(),
+    ),
   };
 }
 
