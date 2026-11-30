@@ -215,7 +215,8 @@ jobs:
         run: |
           [ -f selftest-results.txt ] || { echo "::error title=store-selftest::no results file"; exit 0; }
           grep -E '^(PASS|FAIL|INAI_SELFTEST)' selftest-results.txt | sed 's/%/%25/g' | tr '\n' '\r' \
-            | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::notice title=store-selftest results::{}" || true      - name: Self-test results
+            | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::notice title=store-selftest results::{}" || true
+      - name: Self-test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
