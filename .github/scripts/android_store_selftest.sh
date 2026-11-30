@@ -35,7 +35,11 @@ run_phase() {
     fail "$phase: the app crashed"
     adb logcat -d -s AndroidRuntime:E | head -n 40 | sed 's/^/    /'
   fi
-  if [ "$done" -ne 1 ]; then fail "$phase: no result within 240 s"; return; fi
+  if [ "$done" -ne 1 ]; then
+    fail "$phase: no result within 240 s"
+    adb logcat -d -s ReactNativeJS:V ReactNative:V AndroidRuntime:E | tail -n 40 | sed "s/^/    /"
+    return
+  fi
   if adb logcat -d | grep -a -q "INAI_SELFTEST|$phase|.*|FAIL|"; then fail "$phase: a check failed"; fi
   if ! adb logcat -d | grep -a -q "INAI_SELFTEST_DONE|$phase|failures=0"; then fail "$phase: failures reported"; else pass "$phase: all in-app checks passed"; fi
 }
@@ -44,9 +48,24 @@ adb install -r "$APK" > /dev/null || { fail "could not install the APK"; exit 1;
 
 # 1. Create the encrypted store, write a marker, reopen.
 run_phase store-write
+if [ "$FAILED" -ne 0 ]; then echo "STORE SELF-TEST FAILED"; exit 1; fi
 
-# 2. Inspect the files on disk from outside the app.
+# 2. Inspect the files on disk from outside the app. Every check first requires the file to
+#    exist, so a missing file can never count as "no plaintext found".
 adb shell "run-as $PKG ls -l databases no_backup" | sed 's/^/    /'
+exists() { on_device "test -s $1 && echo yes" | grep -q yes; }
+if ! exists "$ENC_DB"; then
+  fail "the encrypted database file does not exist; skipping the on-disk checks"
+  echo "STORE SELF-TEST FAILED"; exit 1
+fi
+if ! exists "$PLAIN_DB"; then
+  fail "the plaintext control database does not exist; the plaintext check cannot be trusted"
+  echo "STORE SELF-TEST FAILED"; exit 1
+fi
+if ! exists "$KEY_FILE"; then
+  fail "the wrapped key file does not exist"
+  echo "STORE SELF-TEST FAILED"; exit 1
+fi
 HEADER=$(on_device "head -c 16 $ENC_DB" | xxd -p | tr -d '\n')
 if [ "$HEADER" = "53514c69746520666f726d6174203300" ]; then
   fail "the database file starts with the plaintext SQLite header"
@@ -73,7 +92,9 @@ run_phase store-verify
 adb shell "run-as $PKG sh -c \"printf '\\377' | dd of=$KEY_FILE bs=1 seek=61 count=1 conv=notrunc 2>/dev/null\""
 run_phase store-corrupt
 
-# Final check that no plaintext database appeared after the failure paths.
+# Final check that no plaintext database appeared after the failure paths (the wipe-and-recover
+# step leaves a fresh encrypted store, so the file must exist).
+if ! exists "$ENC_DB"; then fail "no database after recovery"; fi
 HEADER=$(on_device "head -c 16 $ENC_DB" | xxd -p | tr -d '\n')
 if [ "$HEADER" = "53514c69746520666f726d6174203300" ]; then fail "a plaintext database exists after the failure paths"; else pass "no plaintext database after the failure paths"; fi
 

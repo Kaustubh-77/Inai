@@ -1,4 +1,4 @@
-﻿# Third-party notices (local encrypted store)
+# Third-party notices (local encrypted store)
 
 These notices cover the components added by the encrypted local store. They must ship with every
 release build (for example on an in-app "Open-source licences" screen and in the store listing
