@@ -123,7 +123,15 @@ jobs:
         working-directory: app/android
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --console=plain
+          ./gradlew :app:testDebugUnitTest --console=plain > ../../gradle-jvm-output.txt 2>&1 || status=$?
+          tail -n 60 ../../gradle-jvm-output.txt
+          exit ${status:-0}
+      - name: Gradle failure summary
+        if: failure()
+        run: |
+          # Build output only (no secrets, synthetic data). Shown as an annotation for diagnosis.
+          grep -n -A12 "What went wrong" gradle-jvm-output.txt | head -n 30 | sed 's/%/%25/g' \
+            | tr '\n' '\r' | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::error title=gradle failure::{}" || true
       - name: Publish Android JVM results
         if: always()
         run: >-

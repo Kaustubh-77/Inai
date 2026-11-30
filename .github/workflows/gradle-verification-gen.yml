@@ -1,0 +1,56 @@
+name: gradle-verification-gen
+
+# Maintenance tool, not a gate. Regenerates app/android/gradle/verification-metadata.xml on Linux
+# (the Linux build resolves artifacts that a Windows machine never downloads, such as aapt2) and
+# pushes the result to a throwaway branch for human review. It never runs on milestone branches
+# and never touches them. The reviewer diffs the output (it must only add entries) and copies it
+# into the working branch by hand. Nothing is merged or published automatically.
+on:
+  push:
+    branches: ["ci/gradle-verification-gen"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gradle-verification-gen
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: App dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android SDK packages pinned by the project
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install
+          "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - name: Write verification metadata (sha256 + pgp)
+        working-directory: app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --write-verification-metadata sha256,pgp --export-keys \
+            :app:testDebugUnitTest :app:lintDebug :app:assembleDebug \
+            -PreactNativeArchitectures=x86_64 --console=plain 2>&1 | tail -n 40
+      - name: Push the result for review
+        run: |
+          git config user.name "gradle-verification-gen"
+          git config user.email "actions@users.noreply.github.com"
+          git checkout -b ci/gradle-verification-out
+          git add app/android/gradle
+          git diff --cached --stat | tail -n 5
+          git commit -m "chore(ci): Linux-generated Gradle verification metadata (review before use)" || echo "no changes"
+          git push --force origin ci/gradle-verification-out
