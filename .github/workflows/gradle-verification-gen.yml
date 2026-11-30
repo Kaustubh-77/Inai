@@ -42,9 +42,11 @@ jobs:
         working-directory: app/android
         run: |
           chmod +x gradlew
+          # Start from scratch so stale 'ignored-key' entries from other machines are not kept.
+          rm -f gradle/verification-metadata.xml gradle/verification-keyring.gpg gradle/verification-keyring.keys
           ./gradlew --write-verification-metadata sha256,pgp --export-keys \
             :app:testDebugUnitTest :app:lintDebug :app:assembleDebug \
-            -PreactNativeArchitectures=x86_64 --console=plain 2>&1 | tail -n 40
+            -PreactNativeArchitectures=x86_64 -PinaiBundleDebug=true --console=plain 2>&1 | tail -n 40
       - name: Push the result for review
         run: |
           git config user.name "gradle-verification-gen"
