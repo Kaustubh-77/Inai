@@ -195,6 +195,13 @@ Handle OS interruption, process termination, network loss, auth expiry and provi
 Validate rotation against the real provider limits and measure all-day cost and battery on devices.
 **Done when:** measured numbers are documented; no unverified targets are claimed.
 
+## Delivery priority: Android-first (owner decision, 2026-12)
+The current MVP and competition deliverable target Android. This changes the order of work, not the long-term iOS plan.
+- iOS tasks and the iOS halves of shared tasks (T4.3, the iOS parts of T3.x storage/Keychain, T5.x and T9.2) are **deferred**. Their code and specifications stay in place and are not deleted.
+- "Done when" criteria that name both platforms are met for the Android MVP when the Android half passes. The iOS half stays open and is reported as incomplete; cross-platform readiness is not claimed.
+- Platform-specific testing in T8.1, T8.2 and T9.2 runs on Android first: CI emulator runs, then physical Android devices (models and OS versions recorded).
+- Shared React Native code stays platform-neutral. Android-only changes go in Android native code or behind platform checks.
+- Deferred iOS work must not block Milestones 8 and 9 for Android.
 ## Milestone 7 — History and transcript tools
 ### T7.1 Day history
 Group by stored local date/timezone for days and standalone conversations.
