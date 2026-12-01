@@ -4,7 +4,7 @@ Date: 2026-12. Scope: backend (`backend/src`), app (`app/src`, `app/App.tsx`), A
 
 Method: three independent static reviews (backend security, app and Android security, accessibility), each finding checked against the code before fixing, then automated tests. Status words:
 - **Fixed**: changed and covered by a test that was run, unless the row says otherwise.
-- **Fixed (CI)**: changed, with tests written that run only in GitHub Actions (backend database tests, mypy, the emulator job). These have **not run yet**, because pushing needs owner approval.
+- **Fixed (CI)**: changed, with tests that run only in GitHub Actions (backend database tests, mypy, the emulator job). They passed in run 46579061307 (commit `282fb8f`).
 - **Accepted** or **Open**: documented residual risk.
 
 ## Verification run locally (2026-12)
@@ -16,8 +16,8 @@ Method: three independent static reviews (backend security, app and Android secu
 | `-PinaiBundleDebug` with a release task | Build refused (guard verified) |
 | Merged release manifest | `usesCleartextTraffic="false"`, `allowBackup="false"`; exported: `MainActivity` (launcher) and AndroidX `ProfileInstallReceiver` (requires the system `DUMP` permission) |
 | Backend: Ruff format and lint | Passed |
-| Backend: mypy, pytest (database and unit) | **Not run locally**: Windows Application Control blocks the venv Python. Runs in CI |
-| Emulator job (store, privacy screen, backup) | **Not run**: needs a push (owner approval) |
+| Backend: mypy, pytest (database and unit) | Not run locally (Windows Application Control blocks the venv Python). Passed in CI run 46579061307: 198 tests |
+| Emulator job (store, privacy screen, backup) | Passed in CI run 46579061307 after two harness fixes (runs 46573430063 and 46577390853 failed; see S4 and `docs/progress.md`) |
 
 ## T8.2 privacy and security
 
@@ -38,7 +38,7 @@ Method: three independent static reviews (backend security, app and Android secu
 | S13 | Cleartext traffic in release | Needed confirmation | Verified compliant | Merged release manifest has `usesCleartextTraffic="false"`; `configureEngine` accepts only `wss://` in non-debuggable builds and no query strings. The CI job now checks the release manifest |
 | S14 | REST routes do not check token revocation (WebSocket and deletion do) | Low | Accepted | A revoked user keeps REST access for at most the token lifetime (1 hour). Revisit before launch |
 | S15 | Conflict responses on client-chosen ids (409 `id_conflict`, `INVALID_CONVERSATION`) confirm that a UUID exists for some user | Low | Accepted | Requires knowing a random UUID. Revisit with composite keys if needed |
-| S16 | Reusing an `Idempotency-Key` across different operations silently skips the second one | Low | Open | Needs a migration that stores the method and path with the key. Planned with T9.1. *Prompt 15: bound by migration 0004 (CI pending)* |
+| S16 | Reusing an `Idempotency-Key` across different operations silently skips the second one | Low | Fixed in Prompt 15 (CI-verified, run 46593937090) | Migration 0004 binds each key to the operation and target IDs; reuse returns 422 `idempotency_key_reused`. The request body is not part of the binding |
 | S17 | Search terms in URLs (`/v1/search?q=`) could appear in access logs | Low | Open (deployment) | Documented: disable or redact query strings in access logs. *Prompt 15: redacted in Uvicorn's logs; proxy logs still open* |
 | S18 | Release builds are signed with the debug key | Low | Open (T9.2) | A release signing config is needed before any distribution. *Prompt 15: debug key refused for release; real upload key not set up* |
 | S19 | Notice text lives in the app while versions live in the server config, so they can drift | Low | Accepted with process | `backend/README.md`: change versions only together with the shipped text. Serving notice text from the server is a follow-up |

@@ -56,7 +56,7 @@ Emulator results are not evidence for physical devices. See `docs/testing/androi
 - `allowBackup=false`, `fullBackupContent=false`, data extraction rules exclude every domain, `usesCleartextTraffic=false`, and the network security config trusts only system CAs, so user-installed CAs cannot intercept traffic.
 
 ## Before any distribution (not done)
-See `docs/audits/prompt15-android-release.md` for the full list. In short:
+Tracked as tasks T10.1 to T10.8 in `.kiro/specs/inai-mvp/tasks.md` (Milestone 10); full context in `docs/audits/prompt15-android-release.md` and `docs/handover.md`. In short:
 1. Firebase Authentication in the app (release builds currently have no sign-in).
 2. Staging and production backends deployed, with proxy limits per client IP and no query strings in access logs.
 3. Real upload key and Play App Signing set up, with key custody documented.

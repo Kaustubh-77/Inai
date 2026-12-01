@@ -23,7 +23,7 @@ class SyncStopped extends Error {}
 /** Bounded so a misbehaving server can never loop the client forever. */
 const MAX_PAGES_PER_SYNC = 200;
 
-type PushResult = 'done' | 'conflict' | 'dropped' | 'stop';
+type PushResult = 'done' | 'conflict' | 'dropped' | 'skipped' | 'stop';
 
 export class SyncEngine {
   private running: Promise<SyncOutcome> | null = null;
@@ -109,8 +109,23 @@ export class SyncEngine {
     }
   }
 
-  private async push(op: PendingOp): Promise<PushResult> {
-    this.store.beginOp(op.id);
+  private async push(snapshot: PendingOp): Promise<PushResult> {
+    this.store.beginOp(snapshot.id);
+    try {
+      // Re-read now that the operation is marked in flight: an edit made since the snapshot
+      // either replaced this operation (it no longer exists) or changed it, and a later edit
+      // now builds on the in-flight value instead of replacing it.
+      const op = await this.store.pendingOp(snapshot.id);
+      if (op === null || op.state !== 'pending') {
+        return 'skipped';
+      }
+      return await this.send(op);
+    } finally {
+      this.store.endOp(snapshot.id);
+    }
+  }
+
+  private async send(op: PendingOp): Promise<PushResult> {
     try {
       switch (op.kind) {
         case 'edit_message': {
@@ -153,8 +168,14 @@ export class SyncEngine {
         throw e; // offline or stopped: stop, keep everything queued
       }
       this.check();
-      if (e.status === 401 || e.status === 403 || e.status >= 500) {
-        throw e; // keep the operation; retry on a later sync
+      if (
+        e.status === 401 ||
+        e.status === 403 ||
+        e.status === 408 ||
+        e.status === 429 ||
+        e.status >= 500
+      ) {
+        throw e; // keep the operation; retry on a later sync (408/429: transient, not a verdict)
       }
       if (e.code === 'edit_conflict' || e.code === 'rename_conflict') {
         const current = (e.extra.current ?? {}) as Record<string, unknown>;
@@ -186,13 +207,12 @@ export class SyncEngine {
         serverValue: null,
       });
       return 'conflict';
-    } finally {
-      this.store.endOp(op.id);
     }
   }
 
   private async pull(): Promise<void> {
     let cursor = await this.store.cursor();
+    let replaceAll = false;
     for (let page = 0; page < MAX_PAGES_PER_SYNC; page++) {
       let changes;
       try {
@@ -203,15 +223,17 @@ export class SyncEngine {
           e.code === 'cursor_expired' &&
           cursor !== 0
         ) {
-          this.check();
-          await this.store.resetForFullResync();
+          // Download everything again. The cached rows are replaced only together with the
+          // first new page, so a failure here leaves the offline cache as it was.
           cursor = 0;
+          replaceAll = true;
           continue;
         }
         throw e;
       }
       this.check();
-      await this.store.applyPage(changes);
+      await this.store.applyPage(changes, { replaceAll });
+      replaceAll = false;
       cursor = changes.next_cursor;
       if (!changes.has_more) {
         return;

@@ -297,3 +297,128 @@ jobs:
           name: android-store-selftest
           path: selftest-results.txt
           retention-days: 7
+
+  android-e2e-record:
+    # Prompt 16: one reproducible Android path from microphone capture to saved captions, on an
+    # emulator. Real AudioRecord (virtual microphone fed by a synthetic host signal), native VAD
+    # and chunker, WebSocket transport, the real backend on this runner (fake ASR provider,
+    # loopback test-double tokens, fresh PostgreSQL schema), server persistence, sync into the
+    # SQLCipher store, offline edit, account isolation, consent and account deletion.
+    # Emulator evidence only: not a physical-device or live-ASR result.
+    needs: [backend, app-js, android-transport]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: inai_ci
+          POSTGRES_PASSWORD: inai_ci_only
+          POSTGRES_DB: inai_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U inai_ci -d inai_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv python install 3.11
+      - name: Backend dependencies
+        working-directory: backend
+        run: uv sync --locked
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: App dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Android SDK packages pinned by the project
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install
+          "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - name: Build the debug APK (x86_64, JS bundled, dependency verification enforced)
+        working-directory: app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug -PreactNativeArchitectures=x86_64 -PinaiBundleDebug=true --console=plain \
+            > ../../gradle-apk-output.txt 2>&1 || status=$?
+          tail -n 40 ../../gradle-apk-output.txt
+          exit ${status:-0}
+      - name: Host audio (PulseAudio virtual microphone playing a synthetic test signal)
+        run: |
+          sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq pulseaudio pulseaudio-utils > /dev/null
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/pulse-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+          pulseaudio -D --exit-idle-time=-1 --log-target=stderr
+          sleep 2
+          pactl load-module module-null-sink sink_name=inai_virtmic > /dev/null
+          pactl set-default-sink inai_virtmic
+          pactl set-default-source inai_virtmic.monitor
+          python3 .github/scripts/make_test_signal.py "$RUNNER_TEMP/test-signal.wav" 120
+          (while true; do paplay --device=inai_virtmic "$RUNNER_TEMP/test-signal.wav"; done) > /dev/null 2>&1 &
+          {
+            echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+            echo "PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native"
+          } >> "$GITHUB_ENV"
+          pactl info | grep -E "Default (Sink|Source)"
+      - name: Start the test backend (fake ASR, test-double tokens, consent required)
+        working-directory: backend
+        run: |
+          nohup uv run python -m tests.e2e.fake_stream_server --port 8765 --grace 5 --require-consent \
+            > ../fake-server.log 2>&1 &
+          for _ in $(seq 1 90); do grep -q '^READY' ../fake-server.log && break; sleep 1; done
+          grep -q '^READY' ../fake-server.log || { cat ../fake-server.log; exit 1; }
+          schema=$(sed -n 's/^SCHEMA //p' ../fake-server.log)
+          # Progress of the stream, sampled from the test database (identifiers and counters only),
+          # so a failure shows whether chunks arrived and whether speech opened a provider session.
+          (while true; do
+            PGPASSWORD=inai_ci_only psql -h localhost -U inai_ci -d inai_ci -At -c \
+              "SELECT 'chunks=' || coalesce(max(last_accepted_sequence), 0) || ' provider_sessions=' || coalesce(max(provider_session_count), 0) || ' streams=' || count(*) FROM \"$schema\".stream_checkpoints" \
+              >> ../db-progress.txt 2>/dev/null
+            sleep 2
+          done) &
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Record end to end on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          QEMU_AUDIO_DRV: pa
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          # Audio enabled (no -noaudio) and host audio input allowed for the virtual microphone.
+          emulator-options: -no-window -gpu swiftshader_indirect -allow-host-audio -no-boot-anim -camera-back none
+          script: bash .github/scripts/android_e2e_record.sh
+      - name: Publish end-to-end results
+        if: always()
+        run: |
+          [ -f e2e-results.txt ] || echo "::error title=e2e-record::no results file"
+          grep -E '^(PASS|FAIL|INFO|INAI_SELFTEST)' e2e-results.txt 2>/dev/null | sed 's/%/%25/g' | tr '\n' '\r' \
+            | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::notice title=e2e-record results::{}" || true
+          # Last sample before the account (and its rows) was deleted.
+          progress=$(grep -v 'streams=0' db-progress.txt 2>/dev/null | tail -n 1)
+          echo "::notice title=e2e-record server progress::${progress:-no stream rows were sampled}"
+          tail -n 20 fake-server.log 2>/dev/null | sed 's/%/%25/g' | tr '\n' '\r' | sed 's/\r/%0A/g' \
+            | xargs -0 -I{} echo "::notice title=e2e-record backend log tail::{}" || true
+      - name: End-to-end artefacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-e2e-record
+          path: |
+            e2e-results.txt
+            db-progress.txt
+            fake-server.log
+          retention-days: 7

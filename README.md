@@ -19,15 +19,17 @@ Inai is an accessibility-first mobile application designed to help deaf and hard
 - **Honest capture gaps:** Interruptions and lost audio are shown in the transcript instead of being hidden.
 - **Accessibility:** Adjustable text size, high contrast, and screen-reader support.
 
+This list is the MVP scope. Not all of it is available yet: split, merge, export and delete have server APIs but no app screens, no language is verified for recording, and app sign-in is not integrated. `docs/handover.md` lists what is implemented, verified and untested.
+
 ## Technology Stack
 
 | Component | Technology |
 |---|---|
 | Mobile | React Native + TypeScript |
 | Android audio engine | Kotlin |
-| iOS audio engine | Swift |
-| Local storage | SQLite (offline transcripts and pending edits) |
-| Authentication | Firebase Authentication, verified server-side |
+| iOS audio engine | Swift (deferred: Android-first; not built or verified) |
+| Local storage | SQLite with SQLCipher (offline transcripts and pending edits) |
+| Authentication | Firebase Authentication, verified server-side (app sign-in not yet integrated) |
 | Backend | Python + FastAPI |
 | Database | PostgreSQL |
 | Real-time communication | WebSockets |
@@ -47,7 +49,9 @@ Inai uses native audio engines on Android and iOS. Each engine owns audio captur
 
 ## Development Status
 
-Currently in the specification and architecture phase. The specification amendments (A1–A14) were approved on 2026-11-25. Implementation has not started. Development will proceed incrementally, beginning with platform and provider validation, then the backend and streaming protocol, before native audio engines, live transcription, conversation history and hybrid full-day recording. See `.kiro/specs/inai-mvp/` for requirements, design and tasks.
+Android-first MVP, implemented through the 16-prompt roadmap and verified in GitHub Actions (backend suite on PostgreSQL, app checks, Android JVM and end-to-end transport tests, emulator runs of the encrypted store, privacy screen, signed release build and an end-to-end recording path). It is **not production-ready**. Release builds cannot sign in yet (Firebase Authentication is not integrated in the app), no backend is deployed, no language is verified for a real speech provider (Sarvam AI is a candidate only and is disabled), no physical-device testing has been done, and iOS is deferred.
+
+Current status, evidence and open blockers: `docs/handover.md` and `docs/progress.md`. Requirements, design and tasks: `.kiro/specs/inai-mvp/`.
 
 
 **Vision:** Building a more inclusive world where language and hearing barriers don't limit everyday communication.

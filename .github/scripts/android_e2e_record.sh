@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Runs on the emulator (called by android-emulator-runner) in the android-e2e-record job
+# (Prompt 16). Drives src/selftest/RecordSelfTest.tsx: real microphone capture on the emulator
+# (virtual microphone fed by a synthetic host signal), the real backend on the CI host with the
+# fake ASR provider and test-double tokens, and the real encrypted store.
+# Synthetic audio and text only; nothing leaves the runner.
+set -uo pipefail
+
+PKG=com.inai
+APK=app/android/app/build/outputs/apk/debug/app-debug.apk
+PHASE=e2e-record
+LOG=e2e-results.txt
+: > "$LOG"
+FAILED=0
+
+note() { echo "$*" | tee -a "$LOG"; }
+fail() { FAILED=1; note "FAIL|$*"; echo "::error title=e2e-record::$*"; }
+pass() { note "PASS|$*"; }
+
+adb install -r "$APK" > /dev/null || { fail "could not install the APK"; exit 1; }
+# Permissions the user would grant through the system dialogs.
+adb shell pm grant "$PKG" android.permission.RECORD_AUDIO
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+# Capture may start only from a visible, resumed activity: keep the screen on and unlocked.
+adb shell svc power stayon true
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard 2>/dev/null || true
+# Route the host audio input (the synthetic signal) to the virtual microphone.
+adb emu avd hostmicon > /dev/null 2>&1 || note "INFO|adb emu avd hostmicon not available"
+
+adb logcat -c
+adb shell am force-stop "$PKG"
+adb shell am start -n "$PKG/.MainActivity" --es inai.selftest "$PHASE" > /dev/null
+done=0
+for _ in $(seq 1 150); do
+  if adb logcat -d | grep -a -q "INAI_SELFTEST_DONE|$PHASE|"; then done=1; break; fi
+  sleep 2
+done
+adb logcat -d | grep -a "INAI_SELFTEST" | sed 's/^.*INAI_SELFTEST/INAI_SELFTEST/' | tee -a "$LOG"
+if adb logcat -d | grep -a -q "FATAL EXCEPTION"; then
+  fail "the app crashed"
+  adb logcat -d -s AndroidRuntime:E | head -n 40 | sed 's/^/    /'
+fi
+if [ "$done" -ne 1 ]; then
+  fail "no result within 300 s"
+  adb logcat -d -s ReactNativeJS:V InaiAudioEngine:V AndroidRuntime:E | tail -n 60 | sed 's/^/    /'
+else
+  if adb logcat -d | grep -a -q "INAI_SELFTEST|$PHASE|.*|FAIL|"; then fail "$PHASE: a check failed"; fi
+  if adb logcat -d | grep -a -q "INAI_SELFTEST_DONE|$PHASE|failures=0"; then
+    pass "$PHASE: all in-app checks passed"
+  else
+    fail "$PHASE: failures reported"
+  fi
+fi
+
+# From outside the app: the store was wiped after account deletion, and no audio was written.
+if adb shell "run-as $PKG ls databases" 2>/dev/null | grep -q "inai-local-store.db"; then
+  fail "the encrypted database still exists after account deletion"
+else
+  pass "no local database remains after account deletion"
+fi
+if adb shell "run-as $PKG ls no_backup" 2>/dev/null | grep -q "inai_local_store.key"; then
+  fail "the wrapped key still exists after account deletion"
+else
+  pass "no wrapped key remains after account deletion"
+fi
+AUDIO_FILES=$(adb shell "run-as $PKG find . -type f \( -name '*.pcm' -o -name '*.wav' -o -name '*.raw' -o -name '*.m4a' -o -name '*.aac' -o -name '*.opus' -o -name '*.amr' \)" | tr -d '\r')
+if [ -z "$AUDIO_FILES" ]; then pass "no audio files in app storage after recording"; else fail "audio files found: $AUDIO_FILES"; fi
+
+if [ "$FAILED" -ne 0 ]; then echo "E2E RECORD SELF-TEST FAILED"; exit 1; fi
+echo "E2E RECORD SELF-TEST PASSED"

@@ -190,14 +190,26 @@ export function AppProvider({
   const uidRef = useRef(uid);
   uidRef.current = uid;
 
+  const openedUid = useRef<string | null>(null);
   useEffect(() => {
-    if (!services.localData) {
+    const localData = services.localData;
+    if (!localData) {
       return;
     }
     if (uid) {
-      void services.localData.openFor(uid);
+      openedUid.current = uid;
+      void localData.openFor(uid);
+    } else if (
+      openedUid.current !== null &&
+      localData.state.status !== 'closed'
+    ) {
+      // Signed out without going through Settings (for example a revoked or expired session,
+      // or a deleted account): the store is wiped like any sign-out (A12), never left at rest.
+      openedUid.current = null;
+      localData.wipe().catch(() => undefined);
     } else {
-      services.localData.close();
+      openedUid.current = null;
+      localData.close();
     }
   }, [services.localData, uid]);
   // The native engine asks for fresh tokens (re-auth before expiry, reconnects).
@@ -243,13 +255,19 @@ export function AppProvider({
           setConsent({ status: 'required', notices: me.consents.required });
           store?.remove(CONSENT_KEY).catch(() => undefined);
         }
-      } catch {
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'account_deleted') {
+          // The account was deleted (here or on another device): sign out, which also wipes
+          // the local store. Its data must not stay readable on this device.
+          services.auth.signOut().catch(() => undefined);
+          return;
+        }
         if (uidRef.current === forUid && !cachedOk) {
           setConsent({ status: 'error' });
         }
       }
     },
-    [services.api, store],
+    [services.api, services.auth, store],
   );
 
   useEffect(() => {

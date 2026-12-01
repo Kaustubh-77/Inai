@@ -280,3 +280,79 @@ Document setup, environment, migrations, tests, devices, languages, limitations 
 | T7.1, T7.2, T7.3 | T8.1, T8.2, T8.3 |
 | T8.1, T8.2, T8.3 | T9.1, T9.2, T9.3 |
 | New | T0.5, T1.1, T1.4, T1.6, T1.7, T1.8, T2.3–T2.6, T3.4–T3.6, T6.5, T7.4 |
+
+## Milestone 10 — Release blockers (Prompt 16, 2026-12-01)
+Each task below blocks any distribution, including internal testing tracks. None is started. Production readiness is not claimed while any of them is open.
+
+### T10.1 Firebase Authentication in the app
+Integrate the Firebase Android SDK behind the existing `AuthService` interface (replacing `UnconfiguredAuthService` in release builds), with one Firebase project per environment (staging, production; never shared). Decide the sign-in methods (open decision). Use the native Firebase session for background token refresh where possible (T0.2 item), otherwise keep the JS token bridge fallback. The backend already verifies Firebase ID tokens (T1.3).
+**Done when:** sign-in, token refresh during a long recording, sign-out (store wiped) and account deletion (Firebase user removed) pass on a staging build on a physical device; no Firebase credentials in the repository.
+
+### T10.2 Staging deployment and production preparation
+Decide the cloud vendor and region (open decision). Deploy staging: PostgreSQL with migrations 0001+, the backend with `INAI_ENV=staging`, secrets in a secret manager, TLS, Uvicorn `--ws-max-size`, per-IP connection and request limits at the proxy, access logs without query strings at every proxy, monitoring of safe metadata, cost alerts, backups with a documented retention period (open decision), and a rollback procedure. Prepare, but do not perform, the production deployment.
+**Done when:** the staging release build works against staging end to end with the fake provider; rollback is rehearsed; production needs explicit approval.
+
+### T10.3 Upload-key custody and Play App Signing
+Create the Play Console app, enrol in Play App Signing, generate the upload key offline or in a hardware-backed store, document custody (at least two custodians), rotation and loss procedures, and store CI signing material only in an approved secret store.
+**Done when:** a staging AAB signed with the real upload key is accepted by an internal testing track (after approval) and the custody document is reviewed.
+
+### T10.4 In-app third-party licence notices
+Generate notices (licence texts and `NOTICE` files) from `docs/legal/third-party-licenses.md` (items L1 to L3), ship them in the app and make them reachable from Settings.
+**Done when:** the notices screen exists, is accessible, and matches the inventory regenerated for the release build.
+
+### T10.5 Legal and privacy review; ASR provider data terms
+Complete the jurisdiction-specific review (including India's data protection law and bystander consent) before any real-user streaming. Verify and record the ASR provider's retention, logging, training, region and opt-out terms; disclose the provider in the privacy notice. Live Sarvam processing stays disabled until the terms are verified and the owner approves it.
+**Done when:** written review findings and provider terms are recorded; the notice texts and versions are updated; owner approval is recorded.
+
+### T10.6 Physical Android device testing
+Run `docs/testing/android-device-test-plan.md` cases A1 to A17, P1 to P14 and R1 to R6 on at least two physical devices from different OEMs and Android versions, plus usability and caption-readability sessions with deaf and hard-of-hearing participants (recruitment and informed consent first).
+**Done when:** the device matrix is filled in with model, Android version, build and date for every case; failures are fixed or documented.
+
+### T10.7 Google Play declarations
+Prepare the foreground-service (microphone) declaration and demonstration video, the Data Safety form (transcript text, account data; no audio stored), the microphone permission disclosure and target-SDK compliance, against the policies current at submission time.
+**Done when:** the declarations are reviewed against the shipped manifest (`check_release_apk.py` permission set) and the privacy notice.
+
+### T10.8 Dependency vulnerability review and accepted risks
+Run a vulnerability scan (for example OSV) of `app/package-lock.json`, the release runtime classpath and `backend/uv.lock`; review backend dependency licences (L4); re-decide the accepted risks: REST routes without revocation checks (S14), idempotency binding without the request body, unmeasured rate-limit defaults, R8 minification off, device-wide preferences, and the fail-closed store on `key_unavailable` (Prompt 16 audit).
+**Done when:** findings are fixed or accepted in writing with an owner decision.
+
+## Task status (Prompt 16 review, 2026-12-01)
+Android-first scope. **Verified** means automated tests ran and passed (CI run IDs in `docs/progress.md` and the audits); it is not physical-device evidence. **Implemented** means code exists but a "Done when" criterion is open. "Device" means a physical-device test is still required.
+
+| Task | Status | Open part |
+|---|---|---|
+| T0.1 | Implemented | Setup guide is a historical snapshot; current setup in `docs/handover.md` |
+| T0.2 | Implemented | Provider retention/training terms, Play declarations and background token access unverified |
+| T0.3 | Implemented | Steering still names iOS as a launch platform; Android-first is recorded here and in `docs/progress.md` |
+| T0.4 | Verified | iOS CI runner not recorded (deferred) |
+| T0.5 | Not done | No legal review evidence (T10.5) |
+| T1.1 | Implemented | Interim bounded substring scan; the per-script search spike is not done |
+| T1.2, T1.3, T1.4, T1.5, T1.6, T1.7 | Verified | T1.3 uses test doubles; no Firebase project exists |
+| T1.8 | Implemented | Depends on T1.1 |
+| T2.1 to T2.6 | Verified | Fake provider only; reconnect grace value not set by measurement |
+| T3.1 | Implemented | Android only |
+| T3.2 | Implemented | No Firebase sign-in (T10.1); English UI only; device checks at 200% and Indic scripts open |
+| T3.3 | Verified | |
+| T3.4 | Verified (emulator) | Device (hardware-backed Keystore); iOS deferred |
+| T3.5 | Verified (Jest) | Device |
+| T3.6 | Verified (Jest, emulator e2e pending first run) | Device |
+| T4.1 | Implemented | Provisional values; design note and measurements open |
+| T4.2 | Implemented | Device |
+| T4.3 | Deferred | iOS |
+| T4.4 | Verified (JVM contract tests) | iOS half deferred |
+| T5.1 | Implemented (mocked tests only) | No provider selected; data terms unverified (T10.5) |
+| T5.2, T5.3 | Implemented | Real provider and device runs |
+| T6.1 | Verified | |
+| T6.2 | Implemented | A7 VAD false-negative evaluation with target users not done |
+| T6.3 | Implemented | Split and merge UI not built |
+| T6.4 | Implemented | Device |
+| T6.5 | Not done | Needs real provider and devices |
+| T7.1, T7.2 | Implemented | Long-transcript performance on a device |
+| T7.3 | Implemented | Export, delete, split and merge UI not built |
+| T7.4 | Implemented | Firebase user removal untestable until T10.1 |
+| T8.1, T8.2 | Implemented (static audits, Prompt 14) | Device and user testing |
+| T8.3 | Not done | No verified language |
+| T9.1 | Not done | See T10.2 |
+| T9.2 | Implemented (signing guards, CI throwaway key) | Real upload key (T10.3), device matrix (T10.6) |
+| T9.3 | Implemented | `docs/handover.md`; every claim maps to evidence listed there |
+| T10.1 to T10.8 | Not started | |

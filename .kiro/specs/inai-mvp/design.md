@@ -370,7 +370,7 @@ Endpoint example: `/v1/stream`. Every message carries `schema_version`, `event_i
 - The server verifies the token, derives the user, and replies `stream.auth.ok` with the token expiry.
 - Before expiry the client sends `stream.reauth` with a fresh token. If none arrives, the server closes with `auth_expired`.
 - Tokens never appear in URLs, query strings or logs.
-- Application close codes include `auth_failed`, `auth_expired`, `stream_already_active`, `stream_expired`, `stream_not_found`, `stream_ended`, `transport_replaced`, `schema_unsupported` and `rate_limited`.
+- Application close codes include `auth_failed`, `auth_expired`, `stream_already_active`, `stream_expired`, `stream_not_found`, `stream_ended`, `transport_replaced`, `schema_unsupported`, `consent_required` (4017, added in Prompt 14) and `rate_limited` (4029; enforced by the WebSocket limits added in Prompt 15).
 - Replaced the earlier ticket-based proposal. Reason: a first-message token avoids URL leakage without adding a ticket service.
 
 ### Behaviour
@@ -399,7 +399,7 @@ Entities: `users`, `user_settings`, `day_sessions`, `conversations`, `transcript
 - Versioned migrations with rollback tests.
 
 ## 14. Initial PostgreSQL schema
-Illustrative DDL for review; Alembic or equivalent migrations are authored in M1. `pg_trgm` and any search-specific indexes are intentionally omitted until the search spike (T1.1) decides. The column-list form `ON DELETE SET NULL (column)` requires PostgreSQL 15 or later; the minimum PostgreSQL version is **[Unverified]** and is fixed in T0.1 against the managed-database offering.
+Illustrative DDL for review; Alembic or equivalent migrations are authored in M1. **The migrations in `backend/migrations/versions/` (0001 to 0004) are authoritative and have moved on from this sketch:** `users.sync_floor_rev` and `deleted_accounts` (0002), Full-Day routing columns on `stream_checkpoints` (0003) and `processed_operations.operation` (0004). `pg_trgm` and any search-specific indexes are intentionally omitted until the search spike (T1.1) decides. The column-list form `ON DELETE SET NULL (column)` requires PostgreSQL 15 or later; the minimum PostgreSQL version is **[Unverified]** and is fixed in T0.1 against the managed-database offering.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS pgcrypto;

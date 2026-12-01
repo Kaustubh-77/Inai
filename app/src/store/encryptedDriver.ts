@@ -123,9 +123,11 @@ export async function openEncryptedDriver(
 }
 
 /**
- * Deletes the database file and its key (sign-out, account deletion, or an unreadable store).
- * The file is deleted natively without opening it, so a database that cannot be decrypted is
- * discarded and never opened without encryption.
+ * Deletes the database key and file (sign-out, account deletion, or an unreadable store).
+ * The key goes first: once it is gone the file cannot be decrypted, so the data is erased even
+ * if deleting the file then fails. The file is deleted natively without opening it, so a
+ * database that cannot be decrypted is discarded and never opened without encryption. Both
+ * deletions are always attempted; the first failure is reported.
  */
 export async function destroyEncryptedStore(
   keys: KeyStoreSpec | null | undefined = NativeKeyStore,
@@ -133,6 +135,18 @@ export async function destroyEncryptedStore(
   if (!keys) {
     throw new LocalStoreUnavailableError('key_store_missing');
   }
-  await keys.deleteDatabaseFile(DATABASE_NAME);
-  await keys.deleteDatabaseKey();
+  let failure: unknown = null;
+  try {
+    await keys.deleteDatabaseKey();
+  } catch (e) {
+    failure = e;
+  }
+  try {
+    await keys.deleteDatabaseFile(DATABASE_NAME);
+  } catch (e) {
+    failure = failure ?? e;
+  }
+  if (failure !== null) {
+    throw failure;
+  }
 }

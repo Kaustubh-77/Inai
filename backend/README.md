@@ -8,8 +8,7 @@ Python 3.11, uv, FastAPI, Uvicorn, SQLAlchemy 2, Alembic, firebase-admin, pytest
 ## Setup
 ```bash
 cd backend
-uv lock            # first time only; commit uv.lock
-uv sync --locked   # creates .venv with exact locked versions
+uv sync --locked   # creates .venv with exact locked versions (uv.lock is committed)
 ```
 
 ## Quality checks

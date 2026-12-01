@@ -198,9 +198,19 @@ export class LocalStore {
 
   // --- applying server changes ------------------------------------------------------------
 
-  /** Applies one sync page and its cursor atomically. */
-  async applyPage(page: SyncPage): Promise<void> {
+  /**
+   * Applies one sync page and its cursor atomically. With `replaceAll` (full resync after
+   * `cursor_expired`), the cached server rows are dropped in the same transaction, so the
+   * offline cache is never left empty if the download fails part-way. Queued edits are kept.
+   */
+  async applyPage(
+    page: SyncPage,
+    options: { replaceAll?: boolean } = {},
+  ): Promise<void> {
     await this.db.transaction(async tx => {
+      if (options.replaceAll) {
+        await this.clearServerRows(tx);
+      }
       for (const d of page.day_sessions) {
         await tx.run(
           `INSERT INTO day_sessions (id, local_date, timezone, status, started_at, ended_at, sync_rev)
@@ -267,17 +277,21 @@ export class LocalStore {
   /** The server's change history expired (410): drop cached server rows, keep queued edits. */
   async resetForFullResync(): Promise<void> {
     await this.db.transaction(async tx => {
-      for (const table of [
-        'day_sessions',
-        'conversations',
-        'messages',
-        'bookmarks',
-        'capture_gaps',
-      ]) {
-        await tx.run(`DELETE FROM ${table}`);
-      }
+      await this.clearServerRows(tx);
       await this.setMeta(tx, META_CURSOR, '0');
     });
+  }
+
+  private async clearServerRows(tx: SqlExecutor): Promise<void> {
+    for (const table of [
+      'day_sessions',
+      'conversations',
+      'messages',
+      'bookmarks',
+      'capture_gaps',
+    ]) {
+      await tx.run(`DELETE FROM ${table}`);
+    }
   }
 
   async upsertConversation(tx: SqlExecutor, c: SyncConversation) {
@@ -530,6 +544,15 @@ export class LocalStore {
   async pendingOps(): Promise<PendingOp[]> {
     const rows = await this.db.query('SELECT * FROM pending_ops ORDER BY seq');
     return rows.map(rowToOp);
+  }
+
+  /** The queued operation as stored now, or null if it was replaced or completed. */
+  async pendingOp(id: string): Promise<PendingOp | null> {
+    const [row] = await this.db.query(
+      'SELECT * FROM pending_ops WHERE id = ?',
+      [id],
+    );
+    return row ? rowToOp(row) : null;
   }
 
   /** Operations not yet confirmed by the server (sign-out warns about these). */
@@ -790,12 +813,22 @@ export class LocalStore {
       const serverValue = op.conflict?.serverValue ?? null;
       if (choice === 'use_server' || op.value === serverValue) {
         await tx.run('DELETE FROM pending_ops WHERE id = ?', [op.id]);
-        if (op.kind === 'edit_message' && op.conflict) {
+        // Only a real conflict carries the server's current value. A rejected operation has
+        // none (null), so the cached server row is left as it is instead of being blanked.
+        if (
+          op.state === 'conflict' &&
+          op.kind === 'edit_message' &&
+          op.conflict
+        ) {
           await tx.run('UPDATE messages SET edited_text = ? WHERE id = ?', [
             serverValue,
             op.entityId,
           ]);
-        } else if (op.kind === 'rename_conversation' && op.conflict) {
+        } else if (
+          op.state === 'conflict' &&
+          op.kind === 'rename_conversation' &&
+          op.conflict
+        ) {
           await tx.run('UPDATE conversations SET title = ? WHERE id = ?', [
             serverValue,
             op.entityId,
@@ -804,7 +837,14 @@ export class LocalStore {
       } else {
         await tx.run(
           "UPDATE pending_ops SET state = 'pending', conflict = NULL, payload = ? WHERE id = ?",
-          [JSON.stringify({ value: op.value, expected: serverValue }), op.id],
+          [
+            JSON.stringify({
+              value: op.value,
+              // Conflict: build on the server's current value. Rejected: retry on the same base.
+              expected: op.state === 'conflict' ? serverValue : op.expected,
+            }),
+            op.id,
+          ],
         );
       }
       if (op.kind === 'edit_message') {

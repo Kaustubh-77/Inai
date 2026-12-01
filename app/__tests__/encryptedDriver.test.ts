@@ -122,12 +122,26 @@ describe('encrypted local store driver (fails closed)', () => {
     expect(state.closed).toBe(true);
   });
 
-  it('destroy deletes the file natively and then the key', async () => {
+  it('destroy deletes the key first (crypto-erase), then the file natively', async () => {
     const keys = keyStore();
     await destroyEncryptedStore(keys);
     expect(keys.calls).toEqual([
-      `deleteDatabaseFile:${DATABASE_NAME}`,
       'deleteDatabaseKey',
+      `deleteDatabaseFile:${DATABASE_NAME}`,
+    ]);
+  });
+
+  it('destroy still deletes the file when deleting the key fails, and reports it', async () => {
+    const keys = keyStore({
+      deleteDatabaseKey: async () => {
+        keys.calls.push('deleteDatabaseKey:failed');
+        throw new Error('keystore_error');
+      },
+    });
+    await expect(destroyEncryptedStore(keys)).rejects.toThrow('keystore_error');
+    expect(keys.calls).toEqual([
+      'deleteDatabaseKey:failed',
+      `deleteDatabaseFile:${DATABASE_NAME}`,
     ]);
   });
 });

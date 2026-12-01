@@ -1,0 +1,59 @@
+# Prompt 16: final integration audit
+
+Date: 2026-12-01. Branch `m1/backend-conversation-vertical-slice`. Android-first; iOS deferred. Not committed or CI-verified yet (each push needs owner approval).
+
+## Scope and method
+Three traces across layers, each checked against the code before any change:
+1. **Recording path:** Recording screen, `useRecording`, the engine wrapper and TurboModule, `InaiAudioEngineModule`, `AudioEngine`, `RecordingService`, `StreamClient` and `Protocol.kt`, then the backend `streaming/handler.py`, `service.py` and `protocol.py`, and the fake provider.
+2. **Offline and account paths:** `LocalStore`, `LocalData`, `SyncEngine`, `AppContext`, Settings, `encryptedDriver`, the Android key store, and the backend `transcripts.py`, `account.py`, `consents.py` and `api/tools.py`.
+3. **Documentation:** steering, specs, progress, audits, test plans, release and legal docs.
+
+**Protocol check:** every message type, field name, enum value and close code was compared between Kotlin and Python. No mismatch was found. Sync payloads match `SyncPage` in the app.
+
+## Defects and decisions
+| # | Finding | Severity | Status | Change and evidence |
+|---|---|---|---|---|
+| I1 | A full resync after `cursor_expired` deleted the offline cache **before** downloading the replacement, so a failed download left history empty offline | Medium | Fixed | Page 0 is fetched first; the reset and that page commit in one transaction (`applyPage(..., { replaceAll })`). Test "keeps the offline cache when the full download fails after cursor_expired" |
+| I2 | Sync pushed queued operations from a snapshot. An edit the user replaced while an earlier operation was in flight could still be sent, then its replacement conflicted with the user's own edit | Medium | Fixed | Each operation is re-read after it is marked in flight; a replaced or resolved one is skipped. Test "does not send a queued edit that was replaced before it was sent" |
+| I3 | "Use the other version" on a *rejected* (not conflicting) edit overwrote the cached server correction or title with null; "Keep mine" re-queued it on a null base | Medium | Fixed | Only a real conflict writes the server value; a rejected operation retries on its original base. Two tests |
+| I4 | 408 and 429 marked an edit as permanently rejected | Low | Fixed | Treated as retryable like 5xx. Tests for 408 and 429 |
+| I5 | After `503 account_deletion_incomplete` (server data already deleted) the local store stayed readable until a retry | Medium | Fixed | The local store is wiped at once; the user stays signed in to retry. Test |
+| I6 | `401 account_deleted` (deleted on another device, or the app killed mid-deletion) was treated like an expired token | Medium | Fixed | The consent check signs out on `account_deleted`, and sign-out wipes the store. Test |
+| I7 | The store was wiped only when the user signed out from Settings; a forced sign-out (revoked or expired session) left the encrypted database and key at rest | Medium | Fixed | Any transition from signed in to signed out wipes a store that is still open (A12). Test |
+| I8 | A failing `signOut()` threw out of the sign-out handler | Low | Fixed | Caught and reported with the existing "sign-out failed" notice |
+| I9 | Wipe deleted the database file before its key; a failed file deletion left both | Low | Fixed | Key first (crypto-erase), then file; both are always attempted and the first failure is reported. Tests updated and added |
+| I10 | The native file deletion ignored its outcome, so a failed file wipe was never reported | Low | Fixed (compiled; emulator check in the e2e job) | `deleteDatabaseFile` rejects with `delete_failed` if the file still exists afterwards |
+| I11 | A `key_unavailable` store stays unavailable until restart (offline features off) | Low | **Accepted** | Recovering by wiping would destroy unsynced edits on a transient Keystore error. Failing closed keeps the data; revisit with device evidence (P2) |
+| I12 | Sign-out with the store still opening counts 0 unsynced edits (no warning) | Low | Accepted | A brief window at start-up; documented |
+| I13 | Preferences (caption size, contrast, privacy screen, language) are per device, not per account | Low | Accepted | Device-level accessibility settings; language is cleared on account change |
+| I14 | Split with a client-chosen id of another user's conversation returns 409 `id_conflict` | Low | Accepted (as S15) | Requires guessing a random UUID |
+| I15 | A rename dropped because its conversation was merged away is not shown to the user | Low | Open | The `dropped` count is returned but not displayed |
+| I16 | The bundled CI build (`__DEV__` false) resolves `config` to the fail-closed `.invalid` endpoints, so the app UI cannot be driven against the test backend | Info | By design | The e2e self-test drives the engine, REST client and store directly; the UI is covered by Jest |
+| I17 | A silent microphone produces no transcript: the server opens a provider session only for chunks the native VAD marks as speech | Info | By design | The e2e job feeds a synthetic speech-band signal into the emulator microphone |
+
+## End-to-end validation path (new)
+CI job `android-e2e-record` (`.github/workflows/integration-ci.yml`), self-test phase `e2e-record` (`app/src/selftest/RecordSelfTest.tsx`), driver `.github/scripts/android_e2e_record.sh`, signal `.github/scripts/make_test_signal.py`.
+
+1. The runner starts PulseAudio with a null sink playing a synthetic signal (harmonic tone bursts and silences, no speech, no recording of anyone). The emulator runs with `-allow-host-audio`, so its virtual microphone receives it.
+2. The test backend `tests/e2e/fake_stream_server.py` runs with the fake provider, loopback test-double tokens, a fresh PostgreSQL schema and `--require-consent`.
+3. On the emulator (debug build, `RECORD_AUDIO` granted through adb), the self-test runs these checks:
+   - **Consent:** a recording is refused before the notices are acknowledged, and accepted after.
+   - **Recording:** real `AudioRecord` capture, connection, a `transcript.final`, and a clean stop.
+   - **Server:** the conversation and the final are persisted, with `original_text` set and no edit.
+   - **Encrypted store:** sync into the SQLCipher store, then a read after reopening.
+   - **Offline edit:** the edit is queued while the backend is unreachable, then synced, with the original preserved on the server.
+   - **Isolation:** another account sees nothing, either locally or on the server (404).
+   - **Deletion:** account deletion works, the deleted account is refused, and the store is wiped.
+4. The driver also checks from outside the app that the database and key are gone and that no audio files exist. A database sampler records accepted chunks and provider sessions, so a failure shows whether audio arrived and whether speech was detected.
+
+**Status: not run yet.** It needs a push. Running headless emulator audio through PulseAudio is not proven on GitHub runners. If the virtual microphone delivers silence, the job fails at `transcript_final_received`, and the server progress line will show `provider_sessions=0`. It is emulator evidence only; it says nothing about physical microphones, real speech or a real ASR provider.
+
+## Local verification (2026-12-01)
+| Check | Result |
+|---|---|
+| App: `tsc`, ESLint (0 errors), Jest | Passed; 148 tests (139 before, 9 new) |
+| New regression tests against the old code (the fixed source files stashed, tests kept) | Store: 5 of the 6 new tests failed on the old code; the sixth ("keep mine" on a rejected edit) passes on both, because the old null base equals the original base in that fixture. Lifecycle: both new tests and the extended 503 test failed on the old code. The new encrypted-driver test was not run against the old code |
+| Android: `testDebugUnitTest`, `lintDebug`, `assembleDebug` with the self-test bundle (arm64-v8a) | Passed; 68 JVM tests, 4 skipped (backend end-to-end, CI only); the self-test bundle contains the `e2e-record` phase |
+| Backend: Ruff | Passed (changed file: `tests/e2e/fake_stream_server.py`) |
+| Workflow YAML; `bash -n` on the new script; the synthetic signal (bursts at about -20 dBFS RMS, true silence between) | Passed |
+| Backend PostgreSQL suite, mypy, all CI jobs including `android-e2e-record` | **Not run**: awaiting approval to push |

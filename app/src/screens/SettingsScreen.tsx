@@ -61,9 +61,14 @@ export function SettingsScreen(): React.JSX.Element {
     } catch {
       wiped = false;
     }
-    await services.auth.signOut();
+    let signedOut = true;
+    try {
+      await services.auth.signOut();
+    } catch {
+      signedOut = false;
+    }
     update({ previewWithoutAccount: false, consentAccepted: false });
-    setNotice(wiped ? null : 'sign_out_failed');
+    setNotice(wiped && signedOut ? null : 'sign_out_failed');
   };
 
   const signOut = async () => {
@@ -97,11 +102,14 @@ export function SettingsScreen(): React.JSX.Element {
       await services.api.deleteAccount();
     } catch (e) {
       setDeleting(false);
-      setNotice(
-        e instanceof ApiError && e.code === 'account_deletion_incomplete'
-          ? 'delete_incomplete'
-          : 'delete_failed',
-      );
+      const incomplete =
+        e instanceof ApiError && e.code === 'account_deletion_incomplete';
+      if (incomplete) {
+        // The server data is already deleted; only the sign-in account remains. Remove the
+        // local copy now instead of keeping it readable until a retry succeeds.
+        await services.localData?.wipe().catch(() => undefined);
+      }
+      setNotice(incomplete ? 'delete_incomplete' : 'delete_failed');
       return;
     }
     // Server data and the sign-in account are gone: remove everything on this device too.

@@ -2,6 +2,8 @@
 
 Date checked: **2026-11-25**. Desk research only. No provider account, credential, audio or API call was used. No decision in this document changes an approved architecture decision. Sarvam AI is an evaluation candidate only; **no provider is selected**.
 
+> Sections A to F are the 2026-11-25 desk research. Later sections were added afterwards: D1 (SQLite library, selected with owner approval on 2026-11-30) and G (Sarvam documentation fetched on 2026-11-30), which supersede some **[Unverified]** cells in A1 (language codes, audio format, event schema, timestamps). Provider retention, training and residency terms are still unverified.
+
 ## How to read the evidence
 - **[Official]** text seen in an excerpt from the vendor's or platform owner's own site.
 - **[Official forum]** Apple Developer Forums post (community or staff answer; not a specification).

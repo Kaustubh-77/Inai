@@ -126,6 +126,10 @@ class FakeServer {
   offline = false;
   status401 = false;
   expireCursorBelow = 0;
+  /** Fails the full download (cursor 0) with 503. */
+  failFullDownload = false;
+  /** Answers every message edit with this status (for example 422 or 429). */
+  editStatus: number | null = null;
   rev = 100;
   /** Runs before a request is handled (simulates the user acting while it is in flight). */
   beforeRequest: ((method: string) => Promise<void>) | null = null;
@@ -156,7 +160,14 @@ class FakeServer {
       if (cursor !== 0 && cursor < this.expireCursorBelow) {
         return reply(410, { code: 'cursor_expired' });
       }
+      if (cursor === 0 && this.failFullDownload) {
+        return reply(503, { code: 'unavailable' });
+      }
       return reply(200, this.pages.shift() ?? page({ next_cursor: cursor }));
+    }
+    m = path.match(/^\/v1\/transcript-messages\/([^/]+)$/);
+    if (m && method === 'PATCH' && this.editStatus !== null) {
+      return reply(this.editStatus, { code: `status_${this.editStatus}` });
     }
     m = path.match(/^\/v1\/transcript-messages\/([^/]+)$/);
     if (m && method === 'PATCH') {
@@ -547,6 +558,87 @@ describe('pull', () => {
       }),
     ]);
   });
+
+  it('keeps the offline cache when the full download fails after cursor_expired', async () => {
+    const { store, server, sync } = await setup();
+    server.expireCursorBelow = 50;
+    server.failFullDownload = true;
+    expect(await sync.sync()).toEqual({ status: 'error' });
+    // Nothing was cleared: the previously synchronised transcripts are still readable offline.
+    expect((await store.history()).length).toBe(2);
+    expect((await store.conversation(C1))!.messages).toHaveLength(1);
+    expect(await store.cursor()).toBe(7);
+  });
+});
+
+describe('integration fixes (Prompt 16)', () => {
+  it('does not send a queued edit that was replaced before it was sent', async () => {
+    const { store, server, sync } = await setup();
+    await store.renameConversation(C1, 'Doctor visit'); // sent first
+    await store.editMessage(M1, 'first');
+    let edited = false;
+    server.beforeRequest = async method => {
+      if (!edited && method === 'PATCH') {
+        edited = true;
+        // While the rename is being sent, the user changes the queued (unsent) edit.
+        await store.editMessage(M1, 'second');
+      }
+    };
+    await sync.sync();
+    await sync.sync();
+    const sentEdits = server.requests
+      .filter(r => r.path.startsWith('/v1/transcript-messages/'))
+      .map(r => (r.body as { edited_text: string | null }).edited_text);
+    expect(sentEdits).toEqual(['second']); // the replaced 'first' was never sent
+    expect(server.messages.get(M1)?.edited_text).toBe('second');
+    expect(await store.pendingOps()).toEqual([]);
+  });
+
+  it('"use the other version" on a rejected edit keeps the server correction', async () => {
+    const { store, server, sync } = await setup();
+    await store.applyPage(
+      page({
+        messages: [message({ edited_text: 'server fix', sync_rev: 20 })],
+        next_cursor: 20,
+      }),
+    );
+    await store.editMessage(M1, 'mine');
+    server.editStatus = 422;
+    await sync.sync();
+    const [op] = await store.pendingOps();
+    expect(op.state).toBe('rejected');
+    await store.resolveConflict(op.id, 'use_server');
+    const m = (await store.conversation(C1))!.messages[0];
+    expect(m.text).toBe('server fix'); // not blanked back to the original
+    expect(m.serverEditedText).toBe('server fix');
+  });
+
+  it('"keep mine" on a rejected edit retries on the same base', async () => {
+    const { store, server, sync } = await setup();
+    await store.editMessage(M1, 'mine');
+    server.editStatus = 422;
+    await sync.sync();
+    const [rejected] = await store.pendingOps();
+    server.editStatus = null;
+    await store.resolveConflict(rejected.id, 'keep_mine');
+    expect((await store.pendingOps())[0]).toMatchObject({
+      state: 'pending',
+      expected: null,
+    });
+    await sync.sync();
+    expect(server.messages.get(M1)?.edited_text).toBe('mine');
+  });
+
+  it.each([408, 429])(
+    'keeps an edit queued on a transient %i',
+    async status => {
+      const { store, server, sync } = await setup();
+      await store.editMessage(M1, 'mine');
+      server.editStatus = status;
+      expect(await sync.sync()).toEqual({ status: 'error' });
+      expect((await store.pendingOps())[0].state).toBe('pending');
+    },
+  );
 });
 
 describe('stopping sync before a wipe', () => {

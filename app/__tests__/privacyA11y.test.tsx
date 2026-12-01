@@ -88,6 +88,8 @@ interface ServerOptions {
   consentComplete?: boolean;
   offline?: boolean;
   deleteStatus?: number;
+  /** GET /v1/me answers 401 account_deleted (deleted here or on another device). */
+  accountDeleted?: boolean;
 }
 
 function server(options: ServerOptions = {}) {
@@ -112,6 +114,9 @@ function server(options: ServerOptions = {}) {
       json: async () => payload,
     });
     if (path === '/v1/me' && method === 'GET') {
+      if (options.accountDeleted) {
+        return reply(401, { code: 'account_deleted' });
+      }
       return reply(200, { id: 'u', consents: consentBody() });
     }
     if (path === '/v1/consents') {
@@ -419,6 +424,43 @@ describe('Settings privacy controls', () => {
       byTestId(r.root, 'settings-delete_incomplete').length,
     ).toBeGreaterThan(0);
     expect(auth.signOut).not.toHaveBeenCalled();
+    // The server data is already gone: the local copy is removed now, not after a retry.
+    expect(data.wipe).toHaveBeenCalled();
+  });
+
+  it('wipes the local store when the session ends outside Settings', async () => {
+    const auth = new TestAuth('a');
+    const data = localData(async () => undefined);
+    (data as unknown as { state: { status: string } }).state = {
+      status: 'ready',
+    };
+    await mount(
+      makeServices(auth, server({ consentComplete: true }), {
+        localData: data,
+      }),
+      <SettingsScreen />,
+    );
+    expect(data.wipe).not.toHaveBeenCalled();
+    await act(async () => {
+      auth.set({ status: 'signed_out' }); // for example a revoked or expired session
+    });
+    expect(data.wipe).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs out (and so wipes) when the server reports the account deleted', async () => {
+    const auth = new TestAuth('a');
+    const data = localData(async () => undefined);
+    (data as unknown as { state: { status: string } }).state = {
+      status: 'ready',
+    };
+    await mount(
+      makeServices(auth, server({ accountDeleted: true }), {
+        localData: data,
+      }),
+      <SettingsScreen />,
+    );
+    expect(auth.signOut).toHaveBeenCalled();
+    expect(data.wipe).toHaveBeenCalled();
   });
 
   it('refuses sign-out and deletion while a recording is running', async () => {

@@ -5,7 +5,7 @@ Status: **not yet run**. No physical device was connected when the engine was bu
 ## Setup
 1. Enable developer options and USB debugging on the device and connect it. `adb devices -l` must list it.
 2. `cd app && npm start` (Metro), then `npm run android` or `adb install android/app/build/outputs/apk/debug/app-debug.apk`.
-3. Recording needs a verified language. Run the backend locally with the fake provider and a test-only catalog entry, as in `backend/tests/api/conftest.py`. Until the transport exists (Prompt 8), the engine captures and runs VAD but does not stream.
+3. Recording needs a verified language. Run the backend locally with the fake provider and a test-only catalog entry, as in `backend/tests/api/conftest.py` or `backend/tests/e2e/fake_stream_server.py`. The automated emulator version of this path is the CI job `android-e2e-record` (Prompt 16).
 
 ## Cases
 | # | Case | Expected |
@@ -44,7 +44,7 @@ These need a physical Android device. Emulator results do not count for them. Re
 | P4 | Privacy screen on: recents (app switcher) thumbnail, screenshot, screen recording | Thumbnail blank; screenshot blocked. After a cold start it is hidden before the first frame |
 | P5 | Consent: new account; notice version changed on the server | Notices shown before Home. After a version change they are shown again. A recording started before accepting is refused with the notice message. Needs a backend with notice versions configured; the loopback test backend (`tests.e2e.fake_stream_server`) requires none, so it skips this screen |
 | P6 | Sign-out or Delete account while recording | Refused with "Stop the recording first". The notification and capture stay under the user's control |
-| P7 | Delete account (online), then the same Google or email sign-in again | Server data and local store gone; the next sign-in starts empty and shows the notices |
+| P7 | Delete account (online), then the same sign-in again (sign-in methods are not decided yet) | Server data and local store gone; the next sign-in starts empty and shows the notices |
 | P8 | TalkBack: every screen | Logical focus order. Buttons announce their role, state (selected, disabled) and per-message context. Partial captions are never read; finals are read politely when the setting is on; banners are announced |
 | P9 | System font size at maximum plus caption size 200% | Nothing clipped; Pause and Stop stay on screen with two banners showing |
 | P10 | Tamil, Telugu, Kannada and Malayalam text in captions, titles and search | Shaping and combining marks correct; nothing clipped at 1.5 line height |

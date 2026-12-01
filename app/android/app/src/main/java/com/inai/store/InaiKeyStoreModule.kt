@@ -63,9 +63,15 @@ class InaiKeyStoreModule(private val reactContext: ReactApplicationContext) :
         promise.reject("invalid_name", "invalid database name")
         return@execute
       }
-      // Removes the database with its -journal, -wal and -shm files.
+      // Removes the database with its -journal, -wal and -shm files. Its return value is false
+      // both on failure and when there was nothing to delete, so check the outcome instead: a
+      // database file that is still there is a failed wipe and must be reported.
       reactContext.deleteDatabase(name)
-      promise.resolve(null)
+      if (reactContext.getDatabasePath(name).exists()) {
+        promise.reject("delete_failed", "the local store file could not be deleted")
+      } else {
+        promise.resolve(null)
+      }
     }
 
   private fun validName(name: String) =

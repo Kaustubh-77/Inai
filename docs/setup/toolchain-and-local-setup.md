@@ -1,6 +1,8 @@
 # Inai — T0.1 Toolchain Inspection and Local Setup Guide
 
 Inspected: 2026-11-25. Inspection only. Nothing was installed, configured or modified.
+
+> **Historical snapshot (2026-11-25, Linux sandbox).** Development has since moved to Windows with a user-level JDK 17, Android SDK and portable PostgreSQL, and verification runs in GitHub Actions. The current setup is in `docs/progress.md` ("Local environment") and `docs/handover.md`.
 Evidence labels: **[Inspected]** observed in the sandbox this session. **[Official]** seen in an official excerpt. **[Secondary]** third-party source. **[Unverified]** not confirmed; check before relying on it.
 Note: fetching official documentation pages from the sandbox returned HTTP 403, so documentation findings come from search excerpts. Confirm exact versions on the official pages before pinning.
 
