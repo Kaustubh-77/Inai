@@ -305,7 +305,7 @@ Complete the jurisdiction-specific review (including India's data protection law
 **Done when:** written review findings and provider terms are recorded; the notice texts and versions are updated; owner approval is recorded.
 
 ### T10.6 Physical Android device testing
-Run `docs/testing/android-device-test-plan.md` cases A1 to A17, P1 to P14 and R1 to R6 on at least two physical devices from different OEMs and Android versions, plus usability and caption-readability sessions with deaf and hard-of-hearing participants (recruitment and informed consent first).
+Run `docs/testing/android-device-test-plan.md` cases A1 to A17, P1 to P14 and R1 to R7 on at least two physical devices from different OEMs and Android versions, plus usability and caption-readability sessions with deaf and hard-of-hearing participants (recruitment and informed consent first).
 **Done when:** the device matrix is filled in with model, Android version, build and date for every case; failures are fixed or documented.
 
 ### T10.7 Google Play declarations

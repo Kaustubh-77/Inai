@@ -64,10 +64,14 @@ Each blocker is a task in `tasks.md` Milestone 10:
 
 Other open decisions are the initial UI locales, the sign-in methods, VAD false-negative evaluation before Full-Day gating (A7), and the search strategy spike (T1.1).
 
-Open defect: the signed staging release crashed once within 15 seconds of launch on the CI emulator (run 46606451760, Prompt 16 audit I19). It passed in every later run. The cause is unknown, because crash details were not captured then; they are captured now. Include it in device test R4.
+Fixed on the emulator, device verification outstanding: the signed staging release crashed when Android recreated its activity with saved state (React Native Screens: "Screen fragments should never be restored"), for example after a system font-size change or a restore after process death (Prompt 16 audit I19, T10.0). It was fixed in commit `f5ef652` and verified in CI run 46643465078: 60/60 cold starts, and 4/4 recreation checks surviving font size 1.3 and back. Since the fix, the app reopens on its first screen after a process-death restore. Still outstanding:
+- device case R4;
+- font-size, locale and display-size changes on a physical device (R7);
+- the original trace of run 46606451760, which is unread (it needs a signed-in GitHub session), so that first crash is not proven to be the same one;
+- one unexplained cold-start shard build failure in run 46636573128.
 
 ## 5. Physical-device testing requirements
-- **What to run:** `docs/testing/android-device-test-plan.md`, cases A1–A17 (capture lifecycle), P1–P14 (Keystore, privacy screen, consent, deletion, TalkBack, font scaling, Indic scripts, long transcripts, haptics, background start, long network loss) and R1–R6 (release builds: side-by-side install, user CA interception, misconfigured endpoint, lifecycle, `run-as` and backup, upgrade).
+- **What to run:** `docs/testing/android-device-test-plan.md`, cases A1–A17 (capture lifecycle), P1–P14 (Keystore, privacy screen, consent, deletion, TalkBack, font scaling, Indic scripts, long transcripts, haptics, background start, long network loss) and R1–R7 (release builds: side-by-side install, user CA interception, misconfigured endpoint, lifecycle, `run-as` and backup, upgrade, and activity recreation after font-size, display-size and language changes and a process-death restore).
 - **Devices:** at least two physical devices from different OEMs and Android versions, with one of them a current Android release. Record the model, Android version, OEM skin, build and date for every case.
 - **Builds:** a staging release build signed with a non-debug key (`com.inai.staging`) for the R cases. A debug build against the loopback backend (`docs/testing/live-transcription-e2e.md`) for capture cases until T10.1 and T10.2 exist.
 - **Not acceptable as evidence:** emulator results (CI) and the synthetic test signal. Neither is evidence for physical microphones, hardware Keystore, OEM battery limits or real speech.
