@@ -187,11 +187,17 @@ if [ -n "${RELEASE_APK:-}" ]; then
     else
       fail "release: the main window was not found"
     fi
-    if adb shell "run-as $RPKG true" 2>&1 | grep -qi "not debuggable"; then
-      pass "release: not debuggable (run-as is refused)"
+    # The package's own flags are authoritative. run-as is not a valid test here: on a debuggable
+    # OS build (ro.debuggable=1, as on CI google_apis images) it works for any package.
+    PKG_FLAGS=$(adb shell dumpsys package "$RPKG" | tr -d '\r' | grep -m1 -E '^\s*(pkgFlags|flags)=\[')
+    if [ -z "$PKG_FLAGS" ]; then
+      fail "release: package flags not found in dumpsys"
+    elif echo "$PKG_FLAGS" | grep -q DEBUGGABLE; then
+      fail "release: the installed package is debuggable ($PKG_FLAGS)"
     else
-      fail "release: run-as was not refused"
+      pass "release: the installed package is not debuggable ($(echo "$PKG_FLAGS" | xargs))"
     fi
+    note "INFO|ro.debuggable=$(adb shell getprop ro.debuggable | tr -d '\r'); run-as: $(adb shell "run-as $RPKG true" 2>&1 | tr -d '\r' | head -c 120)"
     RBACKUP=$(adb shell bmgr backupnow "$RPKG" 2>&1 | tr -d '\r')
     if echo "$RBACKUP" | grep -qi "not allowed\|BackupNotAllowed\|backup is not allowed"; then
       pass "release: backup of $RPKG is refused"

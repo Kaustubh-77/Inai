@@ -178,15 +178,39 @@ async function render(
       <AppProvider services={services}>{element}</AppProvider>,
     );
   });
+  activeLocalData = localData;
   await settle();
   return { root: renderer.root, server, localData, navigate, destroyed };
 }
 
+/** The store of the screen under test; settle() waits for it to finish opening. */
+let activeLocalData: LocalData | null = null;
+
+const tick = () =>
+  act(async () => {
+    await new Promise<void>(resolve => setTimeout(() => resolve(), 0));
+  });
+
+/**
+ * Lets pending work finish. Opening the store does real asynchronous I/O (sql.js loads and
+ * compiles its WebAssembly module), which can take longer than any fixed number of ticks on a
+ * loaded machine, so wait for the store to leave 'opening' (bounded) instead of guessing.
+ */
 async function settle() {
   for (let i = 0; i < 5; i++) {
+    await tick();
+  }
+  const deadline = Date.now() + 5000;
+  while (activeLocalData?.state.status === 'opening') {
+    if (Date.now() > deadline) {
+      throw new Error('the local store did not finish opening within 5 s');
+    }
     await act(async () => {
-      await new Promise<void>(resolve => setTimeout(() => resolve(), 0));
+      await new Promise<void>(resolve => setTimeout(() => resolve(), 10));
     });
+  }
+  for (let i = 0; i < 5; i++) {
+    await tick();
   }
 }
 
