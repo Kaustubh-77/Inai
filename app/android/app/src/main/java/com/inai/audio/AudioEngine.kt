@@ -101,6 +101,10 @@ class AudioEngine private constructor(private val context: Context) {
 
   // Capture timing: offsets are relative to the stream anchor on the monotonic clock.
   private var anchorElapsedMs = 0L
+  // Recording service lifecycle (engine thread only): a start was requested and not yet
+  // confirmed, and whether the service has called startForeground().
+  private var servicePending = false
+  private var serviceForeground = false
   private var recorder: AudioRecord? = null
   private var captureThread: Thread? = null
   @Volatile private var capturing = false
@@ -211,6 +215,7 @@ class AudioEngine private constructor(private val context: Context) {
           network.start()
           // Started from a visible, user-initiated action (the JS Start button), as Android's
           // while-in-use microphone rules require. The service calls back into onServiceReady.
+          servicePending = true
           ContextCompat.startForegroundService(
             context,
             Intent(context, RecordingService::class.java).setAction(RecordingService.ACTION_START),
@@ -222,21 +227,45 @@ class AudioEngine private constructor(private val context: Context) {
 
   internal fun onServiceReady() =
     engineThread.execute {
-      if (machine.state != CaptureState.STARTING) return@execute
-      if (openRecorder()) {
-        machine.move(CaptureState.CAPTURING)
-        publish(status.copy(captureState = CaptureState.CAPTURING))
-        RecordingService.update(context, paused = false)
-      } else {
-        fail(InterruptionReason.OS_INTERRUPTION)
+      // The service has called startForeground(), so it may now be stopped safely.
+      serviceForeground = true
+      when {
+        machine.state == CaptureState.STARTING ->
+          if (openRecorder()) {
+            machine.move(CaptureState.CAPTURING)
+            publish(status.copy(captureState = CaptureState.CAPTURING))
+            RecordingService.update(context, paused = false)
+          } else {
+            fail(InterruptionReason.OS_INTERRUPTION)
+          }
+        machine.isRunning -> Unit // a later start of the same service: keep it
+        // Capture failed or stopped while the service start was pending (for example a stream
+        // refused at once): the deferred stop happens now that startForeground() was called.
+        else -> stopRecordingService()
       }
     }
 
   /** The foreground service could not start (for example a background-start restriction). */
   internal fun onServiceFailed() =
     engineThread.execute {
+      // The service stops itself in this case.
+      serviceForeground = false
+      servicePending = false
       if (machine.state == CaptureState.STARTING) fail(InterruptionReason.OS_INTERRUPTION)
     }
+
+  /**
+   * Stops the recording service, but never before it has called startForeground(): Android
+   * kills the app (ForegroundServiceDidNotStartInTimeException) if a service started with
+   * startForegroundService() is stopped first. A pending start is stopped in [onServiceReady].
+   * Engine thread only.
+   */
+  private fun stopRecordingService() {
+    if (servicePending && !serviceForeground) return
+    servicePending = false
+    serviceForeground = false
+    context.stopService(Intent(context, RecordingService::class.java))
+  }
 
   fun pause(done: (Throwable?) -> Unit) =
     engineThread.execute {
@@ -319,7 +348,7 @@ class AudioEngine private constructor(private val context: Context) {
     network.stop()
     tokenProvider.clear()
     markers.clear()
-    context.stopService(Intent(context, RecordingService::class.java))
+    stopRecordingService()
     machine.move(CaptureState.STOPPED)
     publish(
       status.copy(
@@ -588,7 +617,7 @@ class AudioEngine private constructor(private val context: Context) {
       Log.w(TAG, "late failure in ${machine.state}")
     }
     markers.clear()
-    context.stopService(Intent(context, RecordingService::class.java))
+    stopRecordingService()
     publish(
       status.copy(
         captureState = CaptureState.FAILED,

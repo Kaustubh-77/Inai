@@ -41,6 +41,20 @@ for i in $(seq 1 150); do
     outputs=$(pactl list short source-outputs 2>&1 | tr '\t' ' ' | tr '\n' ';')
     note "INFO|host source-outputs (recording clients of PulseAudio): ${outputs:-none}"
     note "INFO|host default source: $(pactl get-default-source 2>&1)"
+    clients=$(pactl list short clients 2>&1 | tr '\t' ' ' | tr '\n' ';')
+    note "INFO|host PulseAudio clients: ${clients:-none}"
+    note "INFO|pulse socket: $(ls -l "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pulse/native" 2>&1 | head -c 160)"
+    emu=$(pgrep -f 'qemu-system' | head -n 1)
+    if [ -n "$emu" ]; then
+      # Audio-related variables only (no secrets exist in this job; this lists names and paths).
+      envs=$(tr '\0' '\n' < "/proc/$emu/environ" 2>/dev/null | grep -E '^(PULSE_SERVER|XDG_RUNTIME_DIR|QEMU_AUDIO_DRV)=' | tr '\n' ' ')
+      note "INFO|emulator process audio env: ${envs:-none}"
+      note "INFO|emulator args: $(tr '\0' ' ' < "/proc/$emu/cmdline" 2>/dev/null | grep -o -E -- '-(allow-host-audio|noaudio|no-audio|audio [^ ]+)' | tr '\n' ' ')"
+      note "INFO|emulator audio libraries: $(grep -o -E '[^ ]*(pulse|asound)[^ ]*\.so[^ ]*' "/proc/$emu/maps" 2>/dev/null | sort -u | tr '\n' ' ' | head -c 300)"
+    else
+      note "INFO|emulator process not found"
+    fi
+    note "INFO|guest audio input: $(adb shell dumpsys audio 2>/dev/null | grep -a -m3 -E 'AudioRecord|recording|Input' | tr -s ' ' | tr '\n' ';' | head -c 300)"
   fi
   sleep 2
 done
