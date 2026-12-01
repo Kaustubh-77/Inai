@@ -1,6 +1,6 @@
 /** Onboarding, sign-in and consent (journey: install, onboarding, sign in, consent). */
 
-import React from 'react';
+import React, { useState } from 'react';
 
 import { t } from '../i18n/strings';
 import { useApp } from '../state/AppContext';
@@ -51,15 +51,49 @@ export function SignInScreen(): React.JSX.Element {
 }
 
 export function ConsentScreen(): React.JSX.Element {
-  const { update } = useApp();
+  const { update, auth, consent, acceptConsent, refreshConsent } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const signedIn = auth.status === 'signed_in';
+  const accept = async () => {
+    if (!signedIn) {
+      // Development preview without an account: nothing to record on a server.
+      update({ consentAccepted: true });
+      return;
+    }
+    setBusy(true);
+    setFailed(false);
+    try {
+      await acceptConsent();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Screen testID="screen-consent">
       <Heading>{t('consent.title')}</Heading>
       <Body>{t('consent.privacy')}</Body>
       <Body>{t('consent.bystanders')}</Body>
+      {consent.status === 'error' ? (
+        <>
+          <Banner message={t('consent.checkFailed')} testID="consent-error" />
+          <Button
+            label={t('common.retry')}
+            kind="secondary"
+            onPress={refreshConsent}
+            testID="consent-retry"
+          />
+        </>
+      ) : null}
+      {failed ? (
+        <Banner message={t('consent.saveFailed')} testID="consent-failed" />
+      ) : null}
       <Button
         label={t('consent.accept')}
-        onPress={() => update({ consentAccepted: true })}
+        onPress={() => void accept()}
+        disabled={busy || (signedIn && consent.status !== 'required')}
         testID="consent-accept"
       />
     </Screen>

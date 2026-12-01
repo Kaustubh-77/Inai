@@ -94,6 +94,13 @@ function backend(mode: { offline: boolean; conflict: boolean }) {
       served = true;
       return json(200, body);
     }
+    if (method === 'GET' && url.endsWith('/v1/me')) {
+      // Read-only consent check made on sign-in (not a write).
+      return json(200, {
+        id: 'u-1',
+        consents: { required: [], complete: true },
+      });
+    }
     writes.push(`${method} ${url.replace('https://api.test', '')}`);
     if (method === 'PATCH' && mode.conflict) {
       return json(409, {

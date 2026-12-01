@@ -35,6 +35,50 @@ export class OfflineError extends Error {
   }
 }
 
+export interface RequiredNotice {
+  type: string;
+  version: string;
+  accepted: boolean;
+}
+
+export interface ConsentState {
+  required: RequiredNotice[];
+  complete: boolean;
+}
+
+export interface Me {
+  id: string;
+  consents: ConsentState;
+}
+
+/** Validates the consent payload; anything malformed counts as "not acknowledged". */
+export function parseConsents(value: unknown): ConsentState {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const list = Array.isArray(raw.required) ? raw.required : [];
+  const required: RequiredNotice[] = [];
+  for (const item of list as Array<Record<string, unknown>>) {
+    if (typeof item?.type === 'string' && typeof item.version === 'string') {
+      required.push({
+        type: item.type,
+        version: item.version,
+        accepted: item.accepted === true,
+      });
+    }
+  }
+  return {
+    required,
+    complete: raw.complete === true && required.every(n => n.accepted),
+  };
+}
+
+function parseMe(value: unknown): Me {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  return {
+    id: typeof raw.id === 'string' ? raw.id : '',
+    consents: parseConsents(raw.consents),
+  };
+}
+
 export interface ConversationDetail extends ConversationSummary {
   messages: TranscriptMessage[];
   gaps: CaptureGap[];
@@ -246,6 +290,37 @@ export class ApiClient {
 
   languages(): Promise<LanguageList> {
     return this.request('GET', '/v1/languages');
+  }
+
+  /** The signed-in account, including which notices still need acknowledgement. */
+  async me(): Promise<Me> {
+    return parseMe(await this.request<unknown>('GET', '/v1/me'));
+  }
+
+  /** Records acknowledgement of the notice versions the user was shown (idempotent). */
+  async acceptConsents(
+    notices: ReadonlyArray<{ type: string; version: string }>,
+    locale: string | null,
+  ): Promise<ConsentState> {
+    const body = {
+      consents: notices.map(n => ({
+        type: n.type,
+        notice_version: n.version,
+        locale,
+      })),
+    };
+    return parseConsents(
+      await this.request<unknown>('POST', '/v1/consents', body),
+    );
+  }
+
+  /**
+   * Deletes the account: all server data and the identity-provider user. A 503
+   * `account_deletion_incomplete` means the data is gone but the sign-in account still exists;
+   * retrying finishes it.
+   */
+  deleteAccount(): Promise<void> {
+    return this.request('DELETE', '/v1/me');
   }
 
   createConversation(input: NewConversation): Promise<ConversationSummary> {

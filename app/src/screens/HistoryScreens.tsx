@@ -1,6 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
 
 import type { ConversationDetail } from '../api/client';
 import { ApiError, OfflineError } from '../api/client';
@@ -103,7 +103,7 @@ function useStoreQuery<T>(
 }
 
 function SyncBanner({ outcome }: { outcome: SyncOutcome | null }) {
-  if (!outcome) {
+  if (!outcome || outcome.status === 'stopped') {
     return null;
   }
   if (outcome.status === 'offline') {
@@ -388,6 +388,9 @@ function MessageItem({
     await fn();
     await after();
   };
+  // Screen readers hear which message an action belongs to, not just "Edit" repeatedly.
+  const about = (action: string) =>
+    t('detail.actionFor', { action, text: snippet(m.text) });
   return (
     <View style={styles.message} testID={`message-${m.id}`}>
       <FinalCaption
@@ -447,6 +450,7 @@ function MessageItem({
         <View style={styles.row}>
           <Button
             label={t('detail.edit')}
+            a11yLabel={about(t('detail.edit'))}
             kind="secondary"
             onPress={() => setDraft(m.text)}
             testID={`edit-${m.id}`}
@@ -454,6 +458,7 @@ function MessageItem({
           {m.edited ? (
             <Button
               label={t('detail.revert')}
+              a11yLabel={about(t('detail.revert'))}
               kind="secondary"
               onPress={() => void act(() => store.editMessage(m.id, null))}
               testID={`revert-${m.id}`}
@@ -461,6 +466,9 @@ function MessageItem({
           ) : null}
           <Button
             label={m.bookmarked ? t('detail.unbookmark') : t('detail.bookmark')}
+            a11yLabel={about(
+              m.bookmarked ? t('detail.unbookmark') : t('detail.bookmark'),
+            )}
             kind="secondary"
             onPress={() =>
               void act(() => store.setBookmark(m.id, !m.bookmarked))
@@ -471,6 +479,12 @@ function MessageItem({
       )}
     </View>
   );
+}
+
+/** First words of a message, for screen-reader labels of its actions. */
+function snippet(text: string): string {
+  const words = text.trim().split(/\s+/).slice(0, 6).join(' ');
+  return words.length < text.trim().length ? `${words}\u2026` : words;
 }
 
 type Entry =
@@ -520,8 +534,8 @@ function LocalDetail({
     ...data.gaps.map(g => ({ kind: 'gap' as const, at: g.started_at, g })),
   ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 
-  return (
-    <>
+  const header = (
+    <View style={styles.listHeader}>
       <Heading>{data.title ?? t('detail.title')}</Heading>
       {data.titlePending ? <Body muted>{t('detail.notSynced')}</Body> : null}
       {data.titleConflict ? (
@@ -569,11 +583,22 @@ function LocalDetail({
           testID="rename"
         />
       )}
-      {entries.length === 0 ? <Body muted>{t('detail.empty')}</Body> : null}
-      {entries.map(e =>
+    </View>
+  );
+
+  // Virtualised: a full-day transcript can hold thousands of messages.
+  return (
+    <FlatList
+      style={styles.fill}
+      contentContainerStyle={styles.list}
+      keyboardShouldPersistTaps="handled"
+      data={entries}
+      keyExtractor={e => (e.kind === 'message' ? e.m.id : e.g.id)}
+      ListHeaderComponent={header}
+      ListEmptyComponent={<Body muted>{t('detail.empty')}</Body>}
+      renderItem={({ item: e }) =>
         e.kind === 'message' ? (
           <MessageItem
-            key={e.m.id}
             m={e.m}
             timezone={timezone ?? data.summary.timezone}
             store={store}
@@ -581,7 +606,6 @@ function LocalDetail({
           />
         ) : (
           <GapMarker
-            key={e.g.id}
             gap={{
               reason: e.g.reason,
               startedAt: e.g.started_at,
@@ -589,9 +613,10 @@ function LocalDetail({
             }}
             timeZone={timezone ?? data.summary.timezone}
           />
-        ),
-      )}
-    </>
+        )
+      }
+      testID="detail-list"
+    />
   );
 }
 
@@ -648,17 +673,26 @@ function OnlineDetail({
   };
 
   return (
-    <>
-      <Heading>{title ?? t('detail.title')}</Heading>
-      <Body muted>{t('detail.readOnly')}</Body>
-      <StateBanner state={state} onRetry={reload} />
-      {state.status === 'ready' && entries.length === 0 ? (
-        <Body muted>{t('detail.empty')}</Body>
-      ) : null}
-      {entries.map(e =>
+    <FlatList
+      style={styles.fill}
+      contentContainerStyle={styles.list}
+      data={entries}
+      keyExtractor={e => (e.kind === 'message' ? e.m.id : e.g.id)}
+      ListHeaderComponent={
+        <View style={styles.listHeader}>
+          <Heading>{title ?? t('detail.title')}</Heading>
+          <Body muted>{t('detail.readOnly')}</Body>
+          <StateBanner state={state} onRetry={reload} />
+        </View>
+      }
+      ListEmptyComponent={
+        state.status === 'ready' ? (
+          <Body muted>{t('detail.empty')}</Body>
+        ) : undefined
+      }
+      renderItem={({ item: e }) =>
         e.kind === 'message' ? (
           <FinalCaption
-            key={e.m.id}
             text={e.m.text}
             startedAt={e.m.started_at}
             timestampSource={e.m.timestamp_source}
@@ -667,7 +701,6 @@ function OnlineDetail({
           />
         ) : (
           <GapMarker
-            key={e.g.id}
             gap={{
               reason: e.g.reason,
               startedAt: e.g.started_at,
@@ -675,17 +708,22 @@ function OnlineDetail({
             }}
             timeZone={timezone}
           />
-        ),
-      )}
-      {moreError ? <Banner message={t('common.error')} /> : null}
-      {nextCursor ? (
-        <Button
-          label={t('detail.loadMore')}
-          kind="secondary"
-          onPress={() => void loadMore()}
-        />
-      ) : null}
-    </>
+        )
+      }
+      ListFooterComponent={
+        <View style={styles.listHeader}>
+          {moreError ? <Banner message={t('common.error')} /> : null}
+          {nextCursor ? (
+            <Button
+              label={t('detail.loadMore')}
+              kind="secondary"
+              onPress={() => void loadMore()}
+            />
+          ) : null}
+        </View>
+      }
+      testID="detail-list"
+    />
   );
 }
 
@@ -696,7 +734,7 @@ export function ConversationDetailScreen({
   const { local } = useApp();
   const opening = useStoreOpening();
   return (
-    <Screen testID="screen-detail">
+    <Screen scroll={false} testID="screen-detail">
       {opening ? (
         <Loading />
       ) : local.status === 'ready' ? (
@@ -720,8 +758,12 @@ export function ConversationDetailScreen({
 const styles = StyleSheet.create({
   day: { gap: 8 },
   session: { gap: 8, paddingLeft: 8 },
-  date: { fontSize: 22, fontWeight: '700', lineHeight: 30 },
+  // At least 1.5 times the size: dates and titles can contain Indic text.
+  date: { fontSize: 22, fontWeight: '700', lineHeight: 33 },
   message: { gap: 6, paddingVertical: 6 },
   panel: { gap: 8 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  fill: { flex: 1 },
+  list: { gap: 16, paddingBottom: 24 },
+  listHeader: { gap: 16 },
 });

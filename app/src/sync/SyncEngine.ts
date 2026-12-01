@@ -11,7 +11,14 @@ export type SyncOutcome =
   | { status: 'synced'; pushed: number; conflicts: number; dropped: number }
   | { status: 'offline' }
   | { status: 'unauthenticated' }
-  | { status: 'error' };
+  | { status: 'error' }
+  /** The store is being wiped (sign-out, account deletion); nothing more is written. */
+  | { status: 'stopped' };
+
+/** How long a wipe waits for an in-flight sync before going ahead (no writes happen after). */
+const STOP_WAIT_MS = 2000;
+
+class SyncStopped extends Error {}
 
 /** Bounded so a misbehaving server can never loop the client forever. */
 const MAX_PAGES_PER_SYNC = 200;
@@ -20,6 +27,7 @@ type PushResult = 'done' | 'conflict' | 'dropped' | 'stop';
 
 export class SyncEngine {
   private running: Promise<SyncOutcome> | null = null;
+  private stopped = false;
   private readonly listeners = new Set<(outcome: SyncOutcome) => void>();
 
   constructor(
@@ -32,8 +40,38 @@ export class SyncEngine {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Stops for good before the store is wiped: no further local writes, and waits briefly for a
+   * run in progress. A request already sent may still complete on the server; its result is
+   * discarded.
+   */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    const running = this.running;
+    if (!running) {
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      running.then(() => undefined),
+      new Promise<void>(resolve => {
+        timer = setTimeout(resolve, STOP_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+  }
+
+  private check(): void {
+    if (this.stopped) {
+      throw new SyncStopped();
+    }
+  }
+
   /** Single flight: concurrent callers share one run. */
   sync(): Promise<SyncOutcome> {
+    if (this.stopped) {
+      return Promise.resolve({ status: 'stopped' });
+    }
     if (!this.running) {
       this.running = this.run().finally(() => {
         this.running = null;
@@ -50,7 +88,9 @@ export class SyncEngine {
       let pushed = 0;
       let conflicts = 0;
       let dropped = 0;
+      this.check();
       for (const op of await this.store.pendingOps()) {
+        this.check();
         if (op.state !== 'pending') {
           continue;
         }
@@ -80,6 +120,7 @@ export class SyncEngine {
             op.expected,
             op.id,
           );
+          this.check();
           await this.store.completeOp(op, { message });
           return 'done';
         }
@@ -90,24 +131,28 @@ export class SyncEngine {
             op.expected,
             op.id,
           );
+          this.check();
           await this.store.completeOp(op, { conversation });
           return 'done';
         }
         case 'bookmark_add': {
           const bookmark = await this.api.putBookmark(op.entityId, op.id);
+          this.check();
           await this.store.completeOp(op, { bookmark });
           return 'done';
         }
         case 'bookmark_remove': {
           await this.api.deleteBookmark(op.entityId, op.id);
+          this.check();
           await this.store.completeOp(op, { bookmarkRemoved: true });
           return 'done';
         }
       }
     } catch (e) {
       if (!(e instanceof ApiError)) {
-        throw e; // offline: stop, keep everything queued
+        throw e; // offline or stopped: stop, keep everything queued
       }
+      this.check();
       if (e.status === 401 || e.status === 403 || e.status >= 500) {
         throw e; // keep the operation; retry on a later sync
       }
@@ -127,6 +172,7 @@ export class SyncEngine {
       }
       if (e.status === 404) {
         if (op.kind === 'bookmark_remove') {
+          this.check();
           await this.store.completeOp(op, { bookmarkRemoved: true });
           return 'done';
         }
@@ -157,12 +203,14 @@ export class SyncEngine {
           e.code === 'cursor_expired' &&
           cursor !== 0
         ) {
+          this.check();
           await this.store.resetForFullResync();
           cursor = 0;
           continue;
         }
         throw e;
       }
+      this.check();
       await this.store.applyPage(changes);
       cursor = changes.next_cursor;
       if (!changes.has_more) {
@@ -173,6 +221,9 @@ export class SyncEngine {
 }
 
 function classify(e: unknown): SyncOutcome {
+  if (e instanceof SyncStopped) {
+    return { status: 'stopped' };
+  }
   if (e instanceof OfflineError) {
     return { status: 'offline' };
   }

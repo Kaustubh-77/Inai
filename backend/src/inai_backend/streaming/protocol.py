@@ -41,6 +41,7 @@ class CloseCode(IntEnum):
     LANGUAGE_UNAVAILABLE = 4014
     PROVIDER_UNAVAILABLE = 4015
     INVALID_CONVERSATION = 4016
+    CONSENT_REQUIRED = 4017
     RATE_LIMITED = 4029
     SERVER_ERROR = 4500
 
@@ -59,6 +60,7 @@ CLOSE_MESSAGES: dict[CloseCode, str] = {
     CloseCode.LANGUAGE_UNAVAILABLE: "The selected language is not available for recording.",
     CloseCode.PROVIDER_UNAVAILABLE: "Speech recognition is temporarily unavailable.",
     CloseCode.INVALID_CONVERSATION: "This conversation cannot be recorded into.",
+    CloseCode.CONSENT_REQUIRED: "Please read and accept the current notices before recording.",
     CloseCode.RATE_LIMITED: "Too many requests. Please wait and try again.",
     CloseCode.SERVER_ERROR: "Something went wrong on the server.",
 }
@@ -182,7 +184,15 @@ class ProtocolError(Exception):
         self.detail = detail
 
 
+# Control messages are small (the largest is stream.auth with an ID token of a few KiB). Larger
+# text frames are rejected before JSON parsing. The ASGI server's ws_max_size must also be set
+# (deployment), because it bounds what is read into memory in the first place.
+MAX_TEXT_MESSAGE_CHARS = 16 * 1024
+
+
 def parse_client_text(raw: str) -> ClientMessage:
+    if len(raw) > MAX_TEXT_MESSAGE_CHARS:
+        raise ProtocolError(CloseCode.PROTOCOL_ERROR, "message_too_large")
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:

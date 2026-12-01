@@ -27,3 +27,10 @@ uv run pytest
 - No production credentials, no real user data, no audio persistence.
 - Identity comes only from verified Firebase tokens (test doubles in tests).
 - The language catalog starts empty; no language is verified without evidence.
+
+## Required configuration (privacy and security, Prompt 14)
+- `INAI_PRIVACY_NOTICE_VERSION` and `INAI_RECORDING_NOTICE_VERSION` (required): the current notice versions. A new recording is refused (`consent_required`, 4017) until the user has acknowledged both through `POST /v1/consents`. Change a version only together with the notice text the app shows; the app then asks again.
+- `INAI_ENV` (`production` by default, or `staging`, `dev`): `FIREBASE_AUTH_EMULATOR_HOST` and `INAI_ASR_PROVIDER=fake` are refused outside `dev`.
+- Run Uvicorn with `--ws-max-size` close to `INAI_MAX_CHUNK_BYTES` plus 4 KiB. The backend rejects control messages over 16 KiB after reading them; only the Uvicorn setting bounds what is read into memory.
+- Access logs must not record query strings (`/v1/search?q=` carries search terms). Disable or redact them at the server or proxy.
+- Database errors are logged without statement parameters (`hide_parameters`), so transcript text does not reach logs through SQL errors.

@@ -31,24 +31,36 @@ export type Gate = 'loading' | 'onboarding' | 'signin' | 'consent' | 'app';
 export function gateFor(
   auth: ReturnType<typeof useApp>['auth'],
   prefs: ReturnType<typeof useApp>['prefs'],
+  consent: ReturnType<typeof useApp>['consent'] = { status: 'none' },
+  prefsLoaded = true,
 ): Gate {
+  if (!prefsLoaded) {
+    return 'loading';
+  }
   if (!prefs.onboarded) {
     return 'onboarding';
   }
   if (auth.status === 'loading') {
     return 'loading';
   }
-  const signedIn =
-    auth.status === 'signed_in' || (__DEV__ && prefs.previewWithoutAccount);
-  if (!signedIn) {
-    return 'signin';
+  if (auth.status === 'signed_in') {
+    // Consent is per account and confirmed by the server (cached for offline restarts).
+    if (consent.status === 'complete') {
+      return 'app';
+    }
+    return consent.status === 'required' || consent.status === 'error'
+      ? 'consent'
+      : 'loading';
   }
-  return prefs.consentAccepted ? 'app' : 'consent';
+  if (__DEV__ && prefs.previewWithoutAccount) {
+    return prefs.consentAccepted ? 'app' : 'consent';
+  }
+  return 'signin';
 }
 
 export function RootNavigator(): React.JSX.Element {
-  const { auth, prefs, palette } = useApp();
-  const gate = gateFor(auth, prefs);
+  const { auth, prefs, palette, consent, prefsLoaded } = useApp();
+  const gate = gateFor(auth, prefs, consent, prefsLoaded);
   const theme: Theme = {
     ...DefaultTheme,
     colors: {

@@ -190,6 +190,17 @@ jobs:
             > ../../gradle-apk-output.txt 2>&1 || status=$?
           tail -n 40 ../../gradle-apk-output.txt
           exit ${status:-0}
+      - name: Release manifest disables cleartext traffic and backups
+        working-directory: app/android
+        run: |
+          ./gradlew :app:processReleaseMainManifest --console=plain > ../../gradle-manifest-output.txt 2>&1 \
+            || { tail -n 40 ../../gradle-manifest-output.txt; exit 1; }
+          manifest=app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml
+          grep -q 'android:usesCleartextTraffic="false"' "$manifest" \
+            || { echo "::error title=release manifest::cleartext traffic is not disabled"; exit 1; }
+          grep -q 'android:allowBackup="false"' "$manifest" \
+            || { echo "::error title=release manifest::backups are not disabled"; exit 1; }
+          echo "::notice title=release manifest::usesCleartextTraffic=false, allowBackup=false"
       - name: Gradle failure summary
         if: failure()
         run: |

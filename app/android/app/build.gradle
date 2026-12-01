@@ -25,6 +25,10 @@ react {
     // CI emulator job only: bundle the store self-test entry into the debug APK so it runs
     // without Metro. Normal debug and release builds use index.js.
     if (project.hasProperty("inaiBundleDebug")) {
+        // The self-test entry must never reach a release build.
+        if (gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }) {
+            throw new GradleException("-PinaiBundleDebug is for the CI debug build only; it must not be used with release tasks")
+        }
         debuggableVariants = []
         entryFile = file("../../index.selftest.js")
     }

@@ -88,6 +88,13 @@ export function useRecording(
     }
   }, [view.alertSeq]);
 
+  // A failed start, pause, resume or stop is an alert too: it must not be visual only.
+  useEffect(() => {
+    if (error && optionsRef.current.haptics) {
+      Vibration.vibrate(ALERT_VIBRATION);
+    }
+  }, [error]);
+
   const run = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);
     setError(null);

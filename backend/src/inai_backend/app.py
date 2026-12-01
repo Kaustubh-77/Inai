@@ -9,7 +9,8 @@ import asyncio
 import contextlib
 import datetime as dt
 import logging
-from collections.abc import AsyncIterator
+import os
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -124,10 +125,23 @@ def create_app(
     return app
 
 
+def check_production_safety(settings: Settings, env: Mapping[str, str]) -> None:
+    """Refuses development-only collaborators outside INAI_ENV=dev. With
+    FIREBASE_AUTH_EMULATOR_HOST set, the Firebase Admin SDK accepts emulator tokens, so a leaked
+    variable would let anyone sign in as anyone."""
+    if settings.environment == "dev":
+        return
+    if env.get("FIREBASE_AUTH_EMULATOR_HOST", "").strip():
+        raise ConfigError("FIREBASE_AUTH_EMULATOR_HOST is set; allowed only with INAI_ENV=dev")
+    if settings.asr_provider == "fake":
+        raise ConfigError("INAI_ASR_PROVIDER=fake is allowed only with INAI_ENV=dev")
+
+
 def create_app_from_env() -> FastAPI:
     settings = Settings.from_env()
     if settings.firebase_project_id is None:
         raise ConfigError("INAI_FIREBASE_PROJECT_ID must be set")
+    check_production_safety(settings, os.environ)
     return create_app(
         settings,
         db=Database(make_engine(settings.database_url)),

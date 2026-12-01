@@ -80,6 +80,12 @@ class Settings:
     rotation_margin_s: float = 10.0
     # Full-Day: close a segment once it lasts this long (T6.2). None: no maximum.
     max_segment_s: float | None = None
+    # Notices the user must acknowledge before recording: (consent_type, current version).
+    # Required in from_env; empty only when tests construct Settings directly for unrelated
+    # behaviour (consent enforcement has its own tests).
+    required_notices: tuple[tuple[str, str], ...] = ()
+    # "dev" allows development-only collaborators (fake ASR provider, Firebase Auth emulator).
+    environment: str = "production"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -107,4 +113,23 @@ class Settings:
                 if e.get("INAI_MAX_SEGMENT_S", "").strip()
                 else None
             ),
+            required_notices=(
+                ("privacy_notice", _version(e, "INAI_PRIVACY_NOTICE_VERSION")),
+                ("recording_responsibility", _version(e, "INAI_RECORDING_NOTICE_VERSION")),
+            ),
+            environment=_environment(e),
         )
+
+
+def _version(env: Mapping[str, str], name: str) -> str:
+    value = _required(env, name)
+    if len(value) > 64:
+        raise ConfigError(f"{name} must be at most 64 characters")
+    return value
+
+
+def _environment(env: Mapping[str, str]) -> str:
+    value = env.get("INAI_ENV", "").strip() or "production"
+    if value not in ("production", "staging", "dev"):
+        raise ConfigError("INAI_ENV must be production, staging or dev")
+    return value

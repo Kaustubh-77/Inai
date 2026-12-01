@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
+from inai_backend import consents
 from inai_backend import conversations as conv
 from inai_backend.api.deps import CurrentUserDep, ServicesDep, parse_idempotency_key
 from inai_backend.errors import ApiError, not_found
@@ -42,7 +43,55 @@ async def get_me(user: CurrentUserDep, services: ServicesDep) -> dict[str, Any]:
             text("SELECT id, timezone, created_at FROM users WHERE id = :u"), {"u": user.id}
         ).one(),
     )
-    return {"id": row.id, "timezone": row.timezone, "created_at": row.created_at}
+    required = services.settings.required_notices
+    consent = await run_in_threadpool(
+        services.db.run, lambda s: consents.status(s, user.id, required)
+    )
+    return {
+        "id": row.id,
+        "timezone": row.timezone,
+        "created_at": row.created_at,
+        "consents": consent,
+    }
+
+
+class ConsentItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: str = Field(min_length=1, max_length=64)
+    notice_version: str = Field(min_length=1, max_length=64)
+    locale: str | None = Field(default=None, max_length=35)
+
+
+class RecordConsents(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    consents: list[ConsentItem] = Field(min_length=1, max_length=10)
+
+
+@router.post("/consents")
+async def record_consents(
+    body: RecordConsents, user: CurrentUserDep, services: ServicesDep
+) -> dict[str, Any]:
+    """Records acknowledgement of the current notice versions (idempotent). Returns the same
+    consent state as ``GET /v1/me``."""
+    required = services.settings.required_notices
+    items = [(c.type, c.notice_version, c.locale) for c in body.consents]
+    now = services.clock.now()
+
+    def work(session: Any) -> dict[str, Any]:
+        consents.record(session, user.id, required, items, now)
+        return consents.status(session, user.id, required)
+
+    try:
+        return await run_in_threadpool(services.db.run, work)
+    except consents.UnknownNotice as exc:
+        raise ApiError(
+            409,
+            "notice_outdated",
+            "This notice has changed",
+            detail="Please read the current notice and accept it again.",
+        ) from exc
 
 
 @router.get("/languages")

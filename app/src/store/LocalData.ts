@@ -125,6 +125,8 @@ export class LocalData {
     this.owner = null;
     this.set({ status: 'closed' });
     if (state.status === 'ready') {
+      // No sync may write into the store while (or after) it is deleted.
+      await state.sync.stop();
       await state.store.wipe();
     } else {
       await this.destroyStore();

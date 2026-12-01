@@ -78,7 +78,18 @@ def asr_config() -> FakeAsrConfig:
 
 
 @pytest.fixture
-def harness(app_engine: Engine, database_url: str, asr_config: FakeAsrConfig) -> Iterator[Harness]:
+def required_notices() -> tuple[tuple[str, str], ...]:
+    """Notices required before recording. Empty here; test_consents.py overrides it."""
+    return ()
+
+
+@pytest.fixture
+def harness(
+    app_engine: Engine,
+    database_url: str,
+    asr_config: FakeAsrConfig,
+    required_notices: tuple[tuple[str, str], ...],
+) -> Iterator[Harness]:
     settings = Settings(
         database_url=database_url,
         asr_provider="fake",
@@ -86,6 +97,7 @@ def harness(app_engine: Engine, database_url: str, asr_config: FakeAsrConfig) ->
         ws_auth_timeout_s=0.5,
         max_chunk_bytes=4096,
         message_page_limit=50,
+        required_notices=required_notices,
     )
     clock = ManualClock(START)
     verifier = FakeVerifier(clock)

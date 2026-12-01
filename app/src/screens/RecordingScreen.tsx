@@ -1,6 +1,14 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useEffect, useState } from 'react';
-import { FlatList, Linking, StyleSheet, Text, View } from 'react-native';
+import {
+  FlatList,
+  Linking,
+  ScrollView,
+  StyleSheet,
+  Text,
+  Vibration,
+  View,
+} from 'react-native';
 
 import { newId } from '../api/client';
 import {
@@ -16,7 +24,7 @@ import type { PermissionState } from '../native/engineTypes';
 import type { RootStackParamList } from '../navigation/types';
 import { useApp } from '../state/AppContext';
 import { useAsync } from '../state/useAsync';
-import { useRecording } from '../state/useRecording';
+import { ALERT_VIBRATION, useRecording } from '../state/useRecording';
 import {
   FinalCaption,
   GapMarker,
@@ -89,10 +97,12 @@ export function RecordingScreen({
   navigation,
 }: Props): React.JSX.Element {
   const { mode } = route.params;
-  const { services, prefs, update } = useApp();
+  const { services, prefs, update, refreshConsent } = useApp();
   const { engine } = services;
   const [permission, setPermission] = useState<PermissionState | null>(null);
-  const [haptics, setHaptics] = useState(false);
+  // On until the engine reports that the device cannot vibrate, so an early alert is never
+  // silent and visual-only.
+  const [haptics, setHaptics] = useState(true);
   // Full-Day: the day being recorded (memory only; the server owns the day's state).
   const [dayId, setDayId] = useState<string | null>(null);
   const [dayContinued, setDayContinued] = useState(false);
@@ -110,9 +120,22 @@ export function RecordingScreen({
       .then(setPermission, () => setPermission('denied'));
     engine.getPlatformCapabilities().then(
       c => setHaptics(c.haptics),
-      () => setHaptics(false),
+      () => undefined,
     );
   }, [engine]);
+
+  useEffect(() => {
+    if (dayError && haptics) {
+      Vibration.vibrate(ALERT_VIBRATION);
+    }
+  }, [dayError, haptics]);
+
+  // The server refused the recording for missing consent: ask again, which shows the notices.
+  useEffect(() => {
+    if (view.warning === 'consent_required') {
+      refreshConsent();
+    }
+  }, [view.warning, refreshConsent]);
 
   const verified: Language[] =
     languages.status === 'ready' ? languages.data.languages : [];
@@ -236,10 +259,9 @@ export function RecordingScreen({
         {verified.map(l => (
           <Button
             key={l.code}
-            label={`${l.display_name_native} (${l.display_name_en})${
-              l.code === prefs.language ? ' \u2713' : ''
-            }`}
+            label={`${l.display_name_native} (${l.display_name_en})`}
             kind={l.code === prefs.language ? 'primary' : 'secondary'}
+            selected={l.code === prefs.language}
             onPress={() => update({ language: l.code })}
             testID={`language-${l.code}`}
           />
@@ -298,6 +320,10 @@ export function RecordingScreen({
 
   const stateLabel = t(`recording.state.${view.phase}` as StringKey);
   const alert = isAlertPhase(view.phase);
+  // An open capture gap keeps a banner visible even if its marker scrolls out of view.
+  const gapOpen = view.timeline.some(
+    item => item.kind === 'gap' && item.item.endedAt === null,
+  );
   const renderItem = ({ item }: { item: TimelineItem }) =>
     item.kind === 'final' ? (
       <FinalCaption
@@ -313,39 +339,51 @@ export function RecordingScreen({
 
   return (
     <Screen scroll={false} testID="screen-recording">
-      <StatusIndicator
-        label={stateLabel}
-        recording={view.phase === 'recording'}
-      />
-      {language ? (
-        <Body muted>
-          {t('recording.languageActive', {
-            language: `${language.display_name_native} (${language.display_name_en})`,
-          })}
-        </Body>
-      ) : null}
-      {alert && view.phase !== 'reconnecting' ? (
-        <Banner
-          message={tDynamic(
-            interruptionKey(view.engine.interruption),
-            'interruption.unknown',
-          )}
-          tone="danger"
-          testID="interruption-banner"
-        />
-      ) : null}
-      {view.phase === 'reconnecting' ? (
-        <Banner message={t('recording.state.reconnecting')} />
-      ) : null}
-      {view.engine.resumeRequiresUserAction && view.phase === 'interrupted' ? (
-        <Body>{t('recording.resumeNeedsYou')}</Body>
-      ) : null}
-      {dayContinued ? <Body muted>{t('recording.dayContinued')}</Body> : null}
-      {view.warning ? (
-        <Banner
-          message={tDynamic(`warning.${view.warning}`, 'warning.generic')}
-        />
-      ) : null}
+      {/* Status and banners scroll within a bounded area so that, at large font sizes, the
+          Pause/Stop controls below always stay on screen. */}
+      <ScrollView style={styles.header} testID="recording-header">
+        <View style={styles.headerContent}>
+          <StatusIndicator
+            label={stateLabel}
+            recording={view.phase === 'recording'}
+          />
+          {language ? (
+            <Body muted>
+              {t('recording.languageActive', {
+                language: `${language.display_name_native} (${language.display_name_en})`,
+              })}
+            </Body>
+          ) : null}
+          {alert && view.phase !== 'reconnecting' ? (
+            <Banner
+              message={tDynamic(
+                interruptionKey(view.engine.interruption),
+                'interruption.unknown',
+              )}
+              tone="danger"
+              testID="interruption-banner"
+            />
+          ) : null}
+          {view.phase === 'reconnecting' ? (
+            <Banner message={t('recording.state.reconnecting')} />
+          ) : null}
+          {view.engine.resumeRequiresUserAction &&
+          view.phase === 'interrupted' ? (
+            <Body>{t('recording.resumeNeedsYou')}</Body>
+          ) : null}
+          {dayContinued ? (
+            <Body muted>{t('recording.dayContinued')}</Body>
+          ) : null}
+          {gapOpen && !alert ? (
+            <Banner message={t('recording.gapOpen')} testID="gap-banner" />
+          ) : null}
+          {view.warning ? (
+            <Banner
+              message={tDynamic(`warning.${view.warning}`, 'warning.generic')}
+            />
+          ) : null}
+        </View>
+      </ScrollView>
       <View style={styles.controls}>
         {view.phase === 'paused' || view.phase === 'interrupted' ? (
           <Button
@@ -409,6 +447,8 @@ export function RecordingScreen({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  header: { flexGrow: 0, maxHeight: '45%' },
+  headerContent: { gap: 16 },
   status: {
     flexDirection: 'row',
     alignItems: 'center',

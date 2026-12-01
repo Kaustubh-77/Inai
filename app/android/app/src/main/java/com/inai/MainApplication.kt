@@ -18,6 +18,7 @@ class MainApplication : Application(), ReactApplication {
           // App-local TurboModule: the native audio engine (not autolinked).
           add(InaiAudioEnginePackage())
           add(com.inai.store.InaiKeyStorePackage())
+          add(com.inai.settings.InaiDeviceSettingsPackage())
         },
     )
   }

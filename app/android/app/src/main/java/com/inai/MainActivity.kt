@@ -6,6 +6,7 @@ import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
+import com.inai.settings.DeviceSettings
 
 class MainActivity : ReactActivity() {
 
@@ -14,6 +15,13 @@ class MainActivity : ReactActivity() {
    * rendering of the component.
    */
   override fun getMainComponentName(): String = "Inai"
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    // Privacy screen setting: applied before any content is drawn, so the first recents
+    // thumbnail after a cold start is already hidden.
+    DeviceSettings.applySecureScreen(this, DeviceSettings.isSecureScreen(this))
+    super.onCreate(savedInstanceState)
+  }
 
   /**
    * Returns the instance of the [ReactActivityDelegate]. We use [DefaultReactActivityDelegate]

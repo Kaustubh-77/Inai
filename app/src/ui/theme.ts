@@ -1,6 +1,7 @@
 /**
  * Themes with contrast targets from the accessibility steering: at least 4.5:1 for text in the
- * standard theme and 7:1 in high-contrast mode (checked by `__tests__/theme.test.ts`).
+ * standard theme and 7:1 in high-contrast mode, and 3:1 for control borders (checked in
+ * `__tests__/domain.test.ts` and `__tests__/privacyA11y.test.tsx`).
  * State is never shown by colour alone; components pair colour with text and shape.
  */
 

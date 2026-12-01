@@ -15,6 +15,9 @@ T = TypeVar("T")
 
 
 def make_engine(url: str, **kwargs: Any) -> Engine:
+    # hide_parameters: database error messages (which end up in logs) must not contain statement
+    # parameters, which include transcript text and identifiers.
+    kwargs.setdefault("hide_parameters", True)
     return create_engine(url, pool_pre_ping=True, **kwargs)
 
 

@@ -32,3 +32,25 @@ Status: **not yet run**. No physical device was connected when the engine was bu
 | Device | Android | Build | Date | Result |
 |---|---|---|---|---|
 | | | | | |
+
+## Prompt 14 additions (Android-first): not yet run
+These need a physical Android device. Emulator results do not count for them. Record the device, Android version, OEM skin, build and date.
+
+| # | Case | Expected |
+|---|---|---|
+| P1 | Hardware-backed key | `KeyInfo.isInsideSecureHardware` (or the StrongBox security level) reported for the store's wrapping key. The CI emulator uses a software Keystore, so this is **unverified** until run on a device |
+| P2 | Keystore after a device lock-screen change or a restore to a new device | The store fails closed (`unreadable` or `key_unavailable`), is wiped, and downloads again. It never opens unencrypted |
+| P3 | OEM Keystore behaviour (Samsung, Xiaomi, others) | As P1 and P2; record any OEM-specific failures |
+| P4 | Privacy screen on: recents (app switcher) thumbnail, screenshot, screen recording | Thumbnail blank; screenshot blocked. After a cold start it is hidden before the first frame |
+| P5 | Consent: new account; notice version changed on the server | Notices shown before Home. After a version change they are shown again. A recording started before accepting is refused with the notice message. Needs a backend with notice versions configured; the loopback test backend (`tests.e2e.fake_stream_server`) requires none, so it skips this screen |
+| P6 | Sign-out or Delete account while recording | Refused with "Stop the recording first". The notification and capture stay under the user's control |
+| P7 | Delete account (online), then the same Google or email sign-in again | Server data and local store gone; the next sign-in starts empty and shows the notices |
+| P8 | TalkBack: every screen | Logical focus order. Buttons announce their role, state (selected, disabled) and per-message context. Partial captions are never read; finals are read politely when the setting is on; banners are announced |
+| P9 | System font size at maximum plus caption size 200% | Nothing clipped; Pause and Stop stay on screen with two banners showing |
+| P10 | Tamil, Telugu, Kannada and Malayalam text in captions, titles and search | Shaping and combining marks correct; nothing clipped at 1.5 line height |
+| P11 | Long Full-Day transcript (more than 2,000 messages) | Detail scrolls smoothly; memory stays bounded |
+| P12 | Haptics with "Vibration" off or in Do Not Disturb | Record what the OS allows. The visual banner always appears |
+| P13 | Start capture from a background activity (for example triggered while another app is in front) | Refused (`not_in_foreground`) |
+| P14 | Network loss for longer than the replay window, then recovery | One gap shown inline and in the banner; no duplicated captions; no invented text |
+
+Also outstanding: usability and caption-readability sessions with deaf and hard-of-hearing participants (consent and recruitment plan needed), and legal/privacy review before real-user streaming.

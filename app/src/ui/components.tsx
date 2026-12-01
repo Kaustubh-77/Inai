@@ -4,9 +4,11 @@
  * shape as well as colour.
  */
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -67,13 +69,17 @@ export function Heading({ children }: { children: string }): React.JSX.Element {
 export function Body({
   children,
   muted = false,
+  live = false,
 }: {
   children: React.ReactNode;
   muted?: boolean;
+  /** Announce changes politely (for example a value that a nearby control changes). */
+  live?: boolean;
 }): React.JSX.Element {
   const { palette } = useApp();
   return (
     <Text
+      accessibilityLiveRegion={live ? 'polite' : undefined}
       style={[styles.body, { color: muted ? palette.textMuted : palette.text }]}
     >
       {children}
@@ -85,43 +91,55 @@ type ButtonKind = 'primary' | 'secondary' | 'danger';
 
 export function Button({
   label,
+  a11yLabel,
   hint,
   onPress,
   kind = 'primary',
   disabled = false,
+  selected,
   large = false,
   testID,
   style,
 }: {
   label: string;
+  /** Screen-reader label when the visible label needs context (defaults to the label). */
+  a11yLabel?: string;
   hint?: string;
   onPress: () => void;
   kind?: ButtonKind;
   disabled?: boolean;
+  /** For choices (for example the language): announced as selected and marked with a tick. */
+  selected?: boolean;
   /** Recording controls use the larger 56 dp/pt target. */
   large?: boolean;
   testID?: string;
   style?: StyleProp<ViewStyle>;
 }): React.JSX.Element {
   const { palette } = useApp();
-  const background =
-    kind === 'primary'
-      ? palette.primary
-      : kind === 'danger'
-      ? palette.danger
-      : palette.surface;
-  const foreground =
-    kind === 'primary'
-      ? palette.onPrimary
-      : kind === 'danger'
-      ? palette.onDanger
-      : palette.text;
+  // Disabled: muted text on the surface colour with a dashed border. It stays readable
+  // (textMuted on surface meets the theme's text contrast target) instead of fading out.
+  const background = disabled
+    ? palette.surface
+    : kind === 'primary'
+    ? palette.primary
+    : kind === 'danger'
+    ? palette.danger
+    : palette.surface;
+  const foreground = disabled
+    ? palette.textMuted
+    : kind === 'primary'
+    ? palette.onPrimary
+    : kind === 'danger'
+    ? palette.onDanger
+    : palette.text;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={a11yLabel ?? label}
       accessibilityHint={hint}
-      accessibilityState={{ disabled }}
+      accessibilityState={
+        selected === undefined ? { disabled } : { disabled, selected }
+      }
       disabled={disabled}
       onPress={onPress}
       testID={testID}
@@ -132,12 +150,15 @@ export function Button({
           minWidth: large ? TOUCH.recordingControl : TOUCH.min,
           backgroundColor: background,
           borderColor: palette.border,
-          opacity: disabled ? 0.5 : pressed ? 0.8 : 1,
+          borderStyle: disabled ? 'dashed' : 'solid',
+          opacity: pressed && !disabled ? 0.8 : 1,
         },
         style,
       ]}
     >
-      <Text style={[styles.buttonText, { color: foreground }]}>{label}</Text>
+      <Text style={[styles.buttonText, { color: foreground }]}>
+        {selected ? `${label} \u2713` : label}
+      </Text>
     </Pressable>
   );
 }
@@ -201,9 +222,17 @@ export function Banner({
 }): React.JSX.Element {
   const { palette } = useApp();
   const danger = tone === 'danger';
+  // Android announces through the live region. iOS has no live regions, so announce there.
+  useEffect(() => {
+    if (Platform.OS === 'ios') {
+      AccessibilityInfo.announceForAccessibility(message);
+    }
+  }, [message]);
   return (
     <View
+      accessible
       accessibilityRole="alert"
+      accessibilityLabel={message}
       accessibilityLiveRegion="assertive"
       testID={testID}
       style={[
@@ -271,6 +300,7 @@ export function Loading(): React.JSX.Element {
       style={styles.center}
       accessible
       accessibilityLabel={t('common.loading')}
+      accessibilityLiveRegion="polite"
     >
       <ActivityIndicator color={palette.primary} size="large" />
       <Body muted>{t('common.loading')}</Body>
@@ -308,7 +338,8 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   content: { padding: 16, gap: 16 },
   center: { alignItems: 'stretch', gap: 12, paddingVertical: 24 },
-  heading: { fontSize: 28, fontWeight: '700', lineHeight: 36 },
+  // Line height at least 1.5 times the size: titles can be Indic user text with stacked marks.
+  heading: { fontSize: 28, fontWeight: '700', lineHeight: 42 },
   body: { fontSize: 18, lineHeight: 27 },
   button: {
     alignItems: 'center',

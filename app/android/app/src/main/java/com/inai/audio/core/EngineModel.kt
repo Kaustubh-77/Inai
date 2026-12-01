@@ -33,6 +33,7 @@ enum class InterruptionReason(val wire: String) {
   STREAM_EXPIRED("stream_expired"),
   STREAM_ENDED("stream_ended"),
   STREAM_ALREADY_ACTIVE("stream_already_active"),
+  CONSENT_REQUIRED("consent_required"),
   NETWORK_LOSS("network_loss"),
 }
 

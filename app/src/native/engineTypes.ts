@@ -85,6 +85,7 @@ export type InterruptionReason =
   | 'stream_expired'
   | 'stream_ended'
   | 'stream_already_active'
+  | 'consent_required'
   | 'network_loss';
 
 export interface EngineStatus {

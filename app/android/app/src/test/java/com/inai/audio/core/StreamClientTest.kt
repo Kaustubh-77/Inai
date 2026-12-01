@@ -260,6 +260,17 @@ class StreamClientTest {
   }
 
   @Test
+  fun `a start refused for missing consent is terminal and never retried`() {
+    backend.rejectStartWith = "consent_required"
+    startConnected()
+    scheduler.advance(120_000)
+    assertEquals(listOf(TerminalReason.CONSENT_REQUIRED), listener.terminal)
+    assertEquals(1, backend.connections.size)
+    // A bare close code without a stream.closed message maps the same way.
+    assertEquals(CloseReason.CONSENT_REQUIRED, CloseReason.fromCloseCode(4017))
+  }
+
+  @Test
   fun `auth expiry reconnects with a fresh token and rejected tokens eventually stop`() {
     startConnected()
     backend.current!!.serverClose(CloseReason.AUTH_EXPIRED)

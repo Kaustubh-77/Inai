@@ -548,3 +548,22 @@ describe('pull', () => {
     ]);
   });
 });
+
+describe('stopping sync before a wipe', () => {
+  it('writes nothing to the store after stop, even for a request in flight', async () => {
+    const { store, server, sync } = await setup();
+    await store.editMessage(M1, 'hello from the meeting room');
+    server.beforeRequest = async () => {
+      void sync.stop(); // sign-out starts while the edit is being sent
+    };
+    expect(await sync.sync()).toEqual({ status: 'stopped' });
+    // The server reply was not applied: the edit stays queued locally, and no pull ran.
+    expect((await store.pendingOps()).map(op => op.state)).toEqual(['pending']);
+    expect(
+      server.requests.some(r => r.path.startsWith('/v1/sync/changes')),
+    ).toBe(false);
+    const before = server.requests.length;
+    expect(await sync.sync()).toEqual({ status: 'stopped' });
+    expect(server.requests.length).toBe(before);
+  });
+});

@@ -92,12 +92,28 @@ def _encode_cursor(values: list[Any]) -> str:
 
 
 def _decode_cursor(cursor: str) -> list[Any]:
+    """Decodes a conversation-detail cursor and checks every value's type, so a malformed cursor
+    is a 400 and never reaches the database as a failing cast."""
+    invalid = ApiError(400, "invalid_cursor", "The cursor is not valid")
     try:
         values = json.loads(base64.urlsafe_b64decode(cursor.encode()))
     except (ValueError, json.JSONDecodeError) as exc:
-        raise ApiError(400, "invalid_cursor", "The cursor is not valid") from exc
+        raise invalid from exc
     if not isinstance(values, list) or len(values) != 4:
-        raise ApiError(400, "invalid_cursor", "The cursor is not valid")
+        raise invalid
+    started, stream, seq, msg_id = values
+    if not (isinstance(started, str) and isinstance(stream, str) and isinstance(msg_id, str)):
+        raise invalid
+    if not isinstance(seq, int) or isinstance(seq, bool) or not 0 <= seq < 2**63:
+        raise invalid
+    try:
+        at = dt.datetime.fromisoformat(started)
+        uuid.UUID(stream)
+        uuid.UUID(msg_id)
+    except ValueError as exc:
+        raise invalid from exc
+    if at.tzinfo is None:
+        raise invalid
     return values
 
 

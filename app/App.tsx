@@ -15,7 +15,8 @@ import { DevTestAuthService } from './src/auth/DevTestAuthService';
 import { config } from './src/config';
 import { createAudioEngine } from './src/native/engine';
 import { RootNavigator } from './src/navigation/RootNavigator';
-import { AppProvider, type Services } from './src/state/AppContext';
+import { AppProvider, useApp, type Services } from './src/state/AppContext';
+import { nativeDeviceSettings } from './src/state/deviceSettings';
 import {
   destroyEncryptedStore,
   openEncryptedDriver,
@@ -44,15 +45,26 @@ export function createServices(auth: AuthService = defaultAuth()): Services {
       () => openEncryptedDriver(),
       () => destroyEncryptedStore(),
     ),
+    deviceSettings: nativeDeviceSettings(),
   };
+}
+
+/** Status bar icons follow the theme so they stay visible in high-contrast (black) mode. */
+function ThemedStatusBar(): React.JSX.Element {
+  const { prefs } = useApp();
+  return (
+    <StatusBar
+      barStyle={prefs.highContrast ? 'light-content' : 'dark-content'}
+    />
+  );
 }
 
 export default function App(): React.JSX.Element {
   const services = useMemo(() => createServices(), []);
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="dark-content" />
       <AppProvider services={services}>
+        <ThemedStatusBar />
         <RootNavigator />
       </AppProvider>
     </SafeAreaProvider>

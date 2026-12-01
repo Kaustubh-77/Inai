@@ -36,6 +36,10 @@ const en = {
   'consent.bystanders':
     'Inai may transcribe people nearby. Tell them you are using captions and follow the rules where you are.',
   'consent.accept': 'I understand',
+  'consent.checkFailed':
+    'Could not check your acknowledgement with the server. Check your connection and try again.',
+  'consent.saveFailed':
+    'Your acknowledgement could not be saved. Check your connection and try again.',
 
   'home.title': 'Inai',
   'home.startConversation': 'Start conversation',
@@ -110,6 +114,8 @@ const en = {
   'interruption.stream_already_active':
     'Another recording is already active on your account.',
   'interruption.network_loss': 'The connection was lost.',
+  'interruption.consent_required':
+    'Recording did not start. Please read and accept the current notices first.',
   'interruption.unknown': 'Recording was interrupted.',
 
   'warning.provider_error':
@@ -117,6 +123,12 @@ const en = {
   'warning.provider_unavailable':
     'Speech recognition is unavailable right now.',
   'warning.generic': 'There is a problem with captions.',
+  'recording.gapOpen':
+    'Audio is not reaching Inai right now. Speech during this time is missing and is marked as a gap.',
+  'warning.consent_required':
+    'Please read and accept the current notices before recording.',
+  'warning.stop_not_confirmed':
+    'Stopping could not be confirmed with the server. The recording ends there shortly.',
 
   'history.title': 'History',
   'history.empty': 'No conversations yet.',
@@ -130,6 +142,7 @@ const en = {
   'detail.empty': 'No captions in this conversation.',
   'detail.loadMore': 'Load more',
   'detail.edit': 'Edit text',
+  'detail.actionFor': '{action}: {text}',
   'detail.editLabel': 'Corrected text',
   'detail.save': 'Save',
   'detail.revert': 'Revert to original',
@@ -179,6 +192,25 @@ const en = {
   'settings.language': 'Recording language',
   'settings.noLanguage': 'No verified language available',
   'settings.signOut': 'Sign out',
+  'settings.signOutFailed':
+    'Signed out, but the transcripts saved on this device could not be deleted. Try signing in and out again.',
+  'settings.stopRecordingFirst':
+    'Stop the recording before signing out or deleting your account.',
+  'settings.hideInSwitcherUnavailable':
+    'Hiding transcripts in the app switcher is not available on this device yet.',
+  'settings.deleteAccount': 'Delete account',
+  'settings.deleteAccountHint':
+    'Permanently deletes your account and all transcripts',
+  'settings.deleteTitle': 'Delete your account?',
+  'settings.deleteBody':
+    'This permanently deletes your account and all your transcripts, on our servers and on this device. It cannot be undone. Export anything you want to keep first.',
+  'settings.deleteConfirm': 'Delete everything',
+  'settings.deleteIncomplete':
+    'Your transcripts were deleted, but the sign-in account could not be removed yet. Try Delete account again.',
+  'settings.deleteFailed':
+    'Your account could not be deleted. Nothing was removed. Check your connection and try again.',
+  'settings.deleting': 'Deleting your account',
+  'settings.selected': 'Selected',
 } as const;
 
 export type StringKey = keyof typeof en;

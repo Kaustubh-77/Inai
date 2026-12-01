@@ -97,6 +97,7 @@ enum class TerminalReason {
   AUTH_FAILED,
   LANGUAGE_UNAVAILABLE,
   INVALID_CONVERSATION,
+  CONSENT_REQUIRED,
   UNSUPPORTED_CLIENT,
   NOT_FOUND,
   REPLACED,
@@ -631,6 +632,7 @@ class StreamClient(
       }
       CloseReason.LANGUAGE_UNAVAILABLE -> terminate(TerminalReason.LANGUAGE_UNAVAILABLE)
       CloseReason.INVALID_CONVERSATION -> terminate(TerminalReason.INVALID_CONVERSATION)
+      CloseReason.CONSENT_REQUIRED -> terminate(TerminalReason.CONSENT_REQUIRED)
       CloseReason.SCHEMA_UNSUPPORTED -> terminate(TerminalReason.UNSUPPORTED_CLIENT)
       CloseReason.PROTOCOL_ERROR -> terminate(TerminalReason.PROTOCOL_ERROR)
       CloseReason.TRANSPORT_REPLACED -> terminate(TerminalReason.REPLACED)

@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from inai_backend import consents
 from inai_backend.api.deps import Services
 from inai_backend.asr.base import AsrError, AsrProvider, AudioChunk, ResultKind
 from inai_backend.auth.users import AccountDeleted, provision_user
@@ -232,6 +233,12 @@ class StreamConnection:
         assert self.user_id is not None
         if msg.language is None or msg.audio_format is None or msg.anchor_utc_ms is None:
             raise ProtocolError(CloseCode.PROTOCOL_ERROR, "missing_start_fields")
+        # A new recording needs acknowledgement of the current notices. Resuming an existing
+        # stream does not, so a notice update never cuts off a recording in progress.
+        required = self.s.settings.required_notices
+        start_user = self.user_id
+        if required and not await self.db(lambda s: consents.is_complete(s, start_user, required)):
+            await self.close(CloseCode.CONSENT_REQUIRED)
         entry = self.s.catalog.find_verified(msg.language)
         if entry is None:
             await self.close(CloseCode.LANGUAGE_UNAVAILABLE)
@@ -669,11 +676,12 @@ async def _consume(services: Services, runtime: StreamRuntime, current: Provider
         log.warning("asr_session_failed code=%s", exc.code)
         await _provider_failed(services, runtime, current)
         return
-    except Exception:
+    except Exception as exc:
         # A bug or database failure while persisting must not silently stop transcription:
         # drop this provider session, record the unfinalised audio as a gap (never invent text)
         # and let the next speech open a fresh session.
-        log.exception("final_processing_failed")
+        # Type only: a database error message would include statement parameters (transcript text).
+        log.error("final_processing_failed type=%s", type(exc).__name__)
         with contextlib.suppress(Exception):
             await current.asr.abort()
         await _provider_failed(services, runtime, current)

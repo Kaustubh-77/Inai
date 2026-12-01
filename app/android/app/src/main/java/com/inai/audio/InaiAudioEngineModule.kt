@@ -179,8 +179,15 @@ class InaiAudioEngineModule(private val reactContext: ReactApplicationContext) :
       promise.reject("invalid_params", "missing start parameters")
       return
     }
-    if (reactContext.currentActivity == null) {
-      // Microphone capture may only start from a visible, user-initiated state.
+    val activity = reactContext.currentActivity
+    val resumed =
+      (activity as? androidx.lifecycle.LifecycleOwner)
+        ?.lifecycle
+        ?.currentState
+        ?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true
+    if (!resumed) {
+      // Microphone capture may only start from a visible, user-initiated state: the activity
+      // must be resumed (in the foreground), not merely alive in the background.
       promise.reject("not_in_foreground", "capture can only start while the app is visible")
       return
     }

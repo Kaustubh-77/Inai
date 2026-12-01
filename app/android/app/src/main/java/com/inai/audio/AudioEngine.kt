@@ -387,6 +387,11 @@ class AudioEngine private constructor(private val context: Context) {
             TerminalReason.ALREADY_ACTIVE -> InterruptionReason.STREAM_ALREADY_ACTIVE
             TerminalReason.EXPIRED -> InterruptionReason.STREAM_EXPIRED
             TerminalReason.AUTH_FAILED -> InterruptionReason.AUTH_EXPIRED
+            TerminalReason.CONSENT_REQUIRED -> {
+              // JS asks the server again and shows the notices.
+              emit(EngineEvent.Warning(streamId, "consent_required"))
+              InterruptionReason.CONSENT_REQUIRED
+            }
             else -> {
               emit(EngineEvent.Warning(streamId, reason.name.lowercase()))
               InterruptionReason.NETWORK_LOSS

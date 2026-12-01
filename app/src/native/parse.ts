@@ -42,6 +42,7 @@ const INTERRUPTIONS: ReadonlySet<string> = new Set<InterruptionReason>([
   'stream_expired',
   'stream_ended',
   'stream_already_active',
+  'consent_required',
   'network_loss',
 ]);
 const PERMISSIONS: ReadonlySet<string> = new Set<PermissionState>([

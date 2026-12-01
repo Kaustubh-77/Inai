@@ -98,5 +98,62 @@ if ! exists "$ENC_DB"; then fail "no database after recovery"; fi
 HEADER=$(on_device "head -c 16 $ENC_DB" | xxd -p | tr -d '\n')
 if [ "$HEADER" = "53514c69746520666f726d6174203300" ]; then fail "a plaintext database exists after the failure paths"; else pass "no plaintext database after the failure paths"; fi
 
+# 5. Privacy screen (FLAG_SECURE) and device settings, checked from outside the app.
+SETTINGS=shared_prefs/inai_device_settings.xml
+inai_window_flags() {
+  # Flags of the Inai activity window, for example "fl=LAYOUT_IN_SCREEN SECURE ...".
+  adb shell dumpsys window windows | grep -A 40 'com.inai/com.inai.MainActivity' | grep -m1 -o 'fl=[A-Z_ |0-9x]*'
+}
+expect_secure() {
+  local want=$1 label=$2 flags
+  sleep 3
+  flags=$(inai_window_flags)
+  if [ -z "$flags" ]; then fail "$label: the Inai window was not found in dumpsys"; return; fi
+  if echo "$flags" | grep -q SECURE; then
+    if [ "$want" = yes ]; then pass "$label: FLAG_SECURE is set"; else fail "$label: FLAG_SECURE is still set"; fi
+  else
+    if [ "$want" = no ]; then pass "$label: FLAG_SECURE is clear"; else fail "$label: FLAG_SECURE is not set ($flags)"; fi
+  fi
+}
+
+run_phase privacy-on
+expect_secure yes "after enabling"
+# Cold start without the self-test: MainActivity must apply the stored setting before drawing.
+adb shell am force-stop "$PKG"
+adb shell am start -n "$PKG/.MainActivity" > /dev/null
+expect_secure yes "after a cold start"
+if on_device "cat $SETTINGS" | grep -q 'name="native.secure_screen" value="true"'; then
+  pass "the privacy setting is stored natively"
+else
+  fail "the privacy setting is not in $SETTINGS"
+fi
+if on_device "cat $SETTINGS" | grep -q 'INAI_SETTINGS_MARKER_51c9'; then
+  pass "device settings persist in the app-private settings file"
+else
+  fail "the settings marker is missing from $SETTINGS"
+fi
+run_phase privacy-off
+expect_secure no "after disabling"
+
+# 6. Backups: allowBackup=false and the extraction rules must leave nothing to back up.
+adb shell bmgr enable true > /dev/null 2>&1 || true
+BACKUP=$(adb shell bmgr backupnow "$PKG" 2>&1 | tr -d '\r')
+echo "$BACKUP" | sed 's/^/    /'
+if echo "$BACKUP" | grep -qi "not allowed\|BackupNotAllowed\|backup is not allowed"; then
+  pass "backup of $PKG is refused"
+else
+  fail "backup of $PKG was not refused"
+fi
+
+# 7. No audio or token-like content in app storage (this run records no audio; the check
+#    guards against files written by the store and settings code).
+AUDIO_FILES=$(adb shell "run-as $PKG find . -type f \( -name '*.pcm' -o -name '*.wav' -o -name '*.raw' -o -name '*.m4a' -o -name '*.aac' -o -name '*.opus' -o -name '*.amr' \)" | tr -d '\r')
+if [ -z "$AUDIO_FILES" ]; then pass "no audio files in app storage"; else fail "audio files found: $AUDIO_FILES"; fi
+if on_device "cat shared_prefs/*.xml" | grep -q 'eyJ'; then
+  fail "token-like (JWT) content in shared preferences"
+else
+  pass "no token-like content in shared preferences"
+fi
+
 if [ "$FAILED" -ne 0 ]; then echo "STORE SELF-TEST FAILED"; exit 1; fi
 echo "STORE SELF-TEST PASSED"

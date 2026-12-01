@@ -98,6 +98,8 @@ enum class CloseReason(val wire: String, val closeCode: Int?) {
   LANGUAGE_UNAVAILABLE("language_unavailable", 4014),
   PROVIDER_UNAVAILABLE("provider_unavailable", 4015),
   INVALID_CONVERSATION("invalid_conversation", 4016),
+  /** A new recording needs acknowledgement of the current notices (terminal, not retried). */
+  CONSENT_REQUIRED("consent_required", 4017),
   RATE_LIMITED("rate_limited", 4029),
   SERVER_ERROR("server_error", 4500),
   /** Abnormal closure or network failure without a server reason. */
