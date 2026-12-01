@@ -53,6 +53,7 @@ for i in $(seq 1 150); do
     note "INFO|pulse socket: $(ls -l "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pulse/native" 2>&1 | head -c 160)"
     emu=$(pgrep -f 'qemu-system' | head -n 1)
     if [ -n "$emu" ]; then
+      note "INFO|emulator binary: $(readlink "/proc/$emu/exe" 2>&1 | sed 's#.*/emulator/#emulator/#')"
       # Audio-related variables only (no secrets exist in this job; this lists names and paths).
       envs=$(tr '\0' '\n' < "/proc/$emu/environ" 2>/dev/null | grep -E '^(PULSE_SERVER|XDG_RUNTIME_DIR|QEMU_AUDIO_DRV)=' | tr '\n' ' ')
       note "INFO|emulator process audio env: ${envs:-none}"
