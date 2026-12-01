@@ -22,10 +22,12 @@ import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 
 import { ApiClient, ApiError, newId } from '../api/client';
+import type { AuthService, AuthState } from '../auth/AuthService';
 import { TurboAudioEngine } from '../native/engine';
 import type { EngineStatus, StreamEvent } from '../native/engineTypes';
 import NativeModule from '../native/specs/NativeInaiAudioEngine';
 import { localDateAndZone } from '../screens/RecordingScreen';
+import { installTokenBridge } from '../state/tokenBridge';
 import {
   destroyEncryptedStore,
   openEncryptedDriver,
@@ -54,6 +56,29 @@ function note(detail: string) {
 
 function api(subject: string, baseUrl = HOST): ApiClient {
   return new ApiClient({ baseUrl, getToken: async () => `good:${subject}` });
+}
+
+/** Loopback test-double session (the app's AuthService contract; no real sign-in). */
+function loopbackAuth(subject: string): AuthService & { requests: number } {
+  const state: AuthState = {
+    status: 'signed_in',
+    user: { uid: subject, displayName: null },
+  };
+  const auth = {
+    configured: true,
+    requests: 0,
+    current: () => state,
+    subscribe: (listener: (s: AuthState) => void) => {
+      listener(state);
+      return () => undefined;
+    },
+    getIdToken: async () => {
+      auth.requests += 1;
+      return `good:${subject}`;
+    },
+    signOut: async () => undefined,
+  };
+  return auth;
 }
 
 const sleep = (ms: number) =>
@@ -100,9 +125,13 @@ export async function runRecordSelfTest(): Promise<number> {
       check('native_engine_available', false);
       return failures;
     }
-    const engine = new TurboAudioEngine(NativeModule);
+    const nativeModule = NativeModule;
+    const engine = new TurboAudioEngine(nativeModule);
     unsubscribe.push(engine.subscribeToStateChanges(s => statuses.push(s)));
     unsubscribe.push(engine.subscribeToStreamEvents(e => events.push(e)));
+    // As in the app (AppContext): the engine asks JS for fresh tokens (re-auth, reconnects).
+    const auth = loopbackAuth(userA);
+    unsubscribe.push(installTokenBridge(engine, auth));
     const latest = () => statuses[statuses.length - 1] ?? null;
 
     // 1. Backend reachable and its capabilities read from the server, never assumed.
@@ -127,13 +156,21 @@ export async function runRecordSelfTest(): Promise<number> {
       !me.consents.complete && me.consents.required.length > 0,
       `required=${me.consents.required.length}`,
     );
+    // Each start follows RecordingScreen.start: configure the engine, then hand over the current
+    // token (the engine clears it when a capture stops or fails), then start.
     // configureEngine goes to the native module directly: the JS wrapper rejects ws:// when
     // __DEV__ is false (as in this bundled build), while native allows it in debuggable builds.
-    await NativeModule.configureEngine({
-      streamUrl: STREAM_URL,
-      audioFormat: format ?? '',
-    });
-    await engine.updateAuthToken(`good:${userA}`);
+    const prepareStart = async () => {
+      await nativeModule.configureEngine({
+        streamUrl: STREAM_URL,
+        audioFormat: format ?? '',
+      });
+      const token = await auth.getIdToken();
+      if (token) {
+        await engine.updateAuthToken(token);
+      }
+    };
+    await prepareStart();
     const { localDate, timezone } = localDateAndZone();
     const refusedConversation = newId();
     await engine.startCapture({
@@ -173,6 +210,7 @@ export async function runRecordSelfTest(): Promise<number> {
     // 3. Record: real AudioRecord capture, VAD, chunking and streaming to the backend.
     statuses.length = 0;
     events.length = 0;
+    await prepareStart();
     const conversationId = newId();
     await engine.startCapture({
       mode: 'specific',
@@ -222,6 +260,14 @@ export async function runRecordSelfTest(): Promise<number> {
     if (warnings.length) {
       note(`warnings=${warnings.join(',')}`);
     }
+    const connectivity = events
+      .filter(e => e.type === 'connectivity')
+      .map(e => (e as { status: string }).status);
+    note(
+      `connectivity=${connectivity.join('>') || 'none'} token_requests=${
+        auth.requests
+      }`,
+    );
     await engine.stopCapture();
     const stopped = await waitFor(
       () => (latest()?.captureState === 'stopped' ? true : null),
