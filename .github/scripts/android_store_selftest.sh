@@ -187,8 +187,9 @@ if [ -n "${RELEASE_APK:-}" ]; then
     else
       fail "release: the main window was not found"
     fi
-    # The package's own flags are authoritative. run-as is not a valid test here: on a debuggable
-    # OS build (ro.debuggable=1, as on CI google_apis images) it works for any package.
+    # The package's own flags are authoritative. run-as output is logged for information only:
+    # in CI run 46591302261 the earlier run-as assertion failed for an uncaptured reason, while in
+    # run 46593937090 run-as refused the package as expected (with ro.debuggable=1).
     PKG_FLAGS=$(adb shell dumpsys package "$RPKG" | tr -d '\r' | grep -m1 -E '^\s*(pkgFlags|flags)=\[')
     if [ -z "$PKG_FLAGS" ]; then
       fail "release: package flags not found in dumpsys"

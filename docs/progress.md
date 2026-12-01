@@ -18,7 +18,7 @@ Update this file at each milestone so work can resume without repeating steps. W
 | 12 Full-Day hybrid | Implemented; see the Prompt 12 section below | `days.py`, `SegmentDetector.kt`, `test_full_day.py` |
 | 13 History, editing, offline store, sync | Implemented and verified locally (Jest, Android JVM, Android build); not pushed (awaiting approval); device runtime unverified | `src/store`, `src/sync`, `com/inai/store`, validation doc D1 |
 | 14 Privacy, security, accessibility | Accepted; CI-verified (run 46579061307, commit `282fb8f`) | `docs/audits/prompt14-privacy-security-accessibility.md` |
-| 15 Android release preparation | Implemented; verified locally where possible. **Not committed or CI-verified** (awaiting approval to push) | `docs/release/android-release.md`, `docs/audits/prompt15-android-release.md`, `docs/legal/third-party-licenses.md` |
+| 15 Android release preparation | Implemented; CI-verified (run 46593937090, commit `5395435`) | `docs/release/android-release.md`, `docs/audits/prompt15-android-release.md`, `docs/legal/third-party-licenses.md` |
 | 16 | Not started | |
 
 ## Blockers
