@@ -108,3 +108,48 @@ release_cold_start() {
     adb shell dumpsys meminfo 2>/dev/null | tr -d '\r' | head -n 40 > "$evidence/$label-meminfo.txt"
   fi
 }
+
+# Outputs of release_recreate_check.
+RR_OK=0
+RR_DETAIL=""
+
+# release_recreate_check LABEL EVIDENCE_DIR
+# Regression check for I19 (react-native-screens "Screen fragments should never be restored"):
+# with the app running, change the system font size, which the activity does not handle itself,
+# so Android recreates it with saved state; then restore the font size (a second recreation).
+# The same process must survive both, with its window shown, no crash and no exit record.
+# Call after a successful release_cold_start. Restores font_scale 1.0 in every case.
+release_recreate_check() {
+  local label=$1 evidence=$2
+  RR_OK=0 RR_DETAIL=""
+  mkdir -p "$evidence"
+  local pid0 problems=() step
+  pid0=$(adb shell pidof "$RPKG" | tr -d '\r' | awk '{print $1}')
+  [ -n "$pid0" ] || problems+=("app not running before the check")
+  adb logcat -b all -c
+  for step in 1.3 1.0; do
+    adb shell settings put system font_scale "$step"
+    sleep 6
+    local pid crash exitinfo reason
+    pid=$(adb shell pidof "$RPKG" | tr -d '\r' | awk '{print $1}')
+    crash=$(adb logcat -d -b crash 2>/dev/null | tr -d '\r')
+    exitinfo=$(adb shell dumpsys activity exit-info "$RPKG" 2>/dev/null | tr -d '\r')
+    reason=""
+    [ -n "$pid0" ] && reason=$(_rl_exit_reason "$pid0" "$exitinfo")
+    [ -n "$pid0" ] && [ "$pid" != "$pid0" ] && problems+=("font_scale=$step: process $pid0 gone (now '${pid:-none}')")
+    [ -n "$reason" ] && problems+=("font_scale=$step: exit-info for pid $pid0: $reason")
+    printf '%s\n' "$crash" | grep -q "Process: $RPKG," && problems+=("font_scale=$step: crash of $RPKG in the crash buffer")
+    adb shell dumpsys window windows | grep -q "$RACTIVITY" || problems+=("font_scale=$step: main window not shown")
+    if [ ${#problems[@]} -gt 0 ]; then
+      printf '%s\n' "$crash" > "$evidence/$label-crash-buffer.txt"
+      printf '%s\n' "$exitinfo" > "$evidence/$label-exit-info.txt"
+      [ -n "$pid0" ] && adb logcat -d --pid="$pid0" 2>/dev/null | tr -d '\r' | tail -n 400 > "$evidence/$label-process-log.txt"
+      break
+    fi
+  done
+  adb shell settings put system font_scale 1.0
+  if [ ${#problems[@]} -eq 0 ]; then RR_OK=1; fi
+  RR_DETAIL=$(printf '%s; ' "${problems[@]}")
+  RR_DETAIL=${RR_DETAIL%; }
+  [ "$RR_OK" -eq 1 ] || printf 'label=%s\nproblems=%s\n' "$label" "$RR_DETAIL" > "$evidence/$label-summary.txt"
+}

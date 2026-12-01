@@ -198,6 +198,20 @@ if [ -n "${RELEASE_APK:-}" ]; then
     else
       fail "release: the main window was not found"
     fi
+    # Regression check for I19: an activity recreation with saved state (system font size
+    # change) must not crash the app.
+    if [ "$RL_OK" -eq 1 ]; then
+      release_recreate_check "smoke-recreate" "release-evidence"
+      if [ "$RR_OK" -eq 1 ]; then
+        pass "release: survives activity recreation (font size 1.3 then 1.0, same process)"
+      else
+        fail "release: activity recreation failed ($RR_DETAIL)"
+        grep -a -E "FATAL|Exception|Error|Process:|Caused by" "release-evidence/smoke-recreate-crash-buffer.txt" 2>/dev/null \
+          | head -n 12 | sed -E 's/^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ [A-Z] [^:]*: ?//; s/^/INFO|recreate crash: /' | tee -a "$LOG"
+      fi
+    else
+      fail "release: activity recreation not checked (the launch failed)"
+    fi
     # The package's own flags are authoritative. run-as output is logged for information only:
     # in CI run 46591302261 the earlier run-as assertion failed for an uncaptured reason, while in
     # run 46593937090 run-as refused the package as expected (with ro.debuggable=1).

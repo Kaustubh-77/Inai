@@ -488,6 +488,16 @@ jobs:
             --console=plain > ../../gradle-release-output.txt 2>&1 || status=$?
           tail -n 40 ../../gradle-release-output.txt
           exit ${status:-0}
+      - name: Gradle failure summary
+        if: failure()
+        run: |
+          # Build output only (no secrets; the throwaway key password is masked). Shown as an
+          # annotation so a failed shard is diagnosable without the job log.
+          [ -f gradle-release-output.txt ] || exit 0
+          grep -n -A12 "What went wrong" gradle-release-output.txt | head -n 30 | sed 's/%/%25/g' \
+            | tr '\n' '\r' | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::error title=gradle failure (cold-start shard ${{ matrix.shard }})::{}" || true
+          tail -n 15 gradle-release-output.txt | sed 's/%/%25/g' | tr '\n' '\r' | sed 's/\r/%0A/g' \
+            | xargs -0 -I{} echo "::notice title=gradle output tail (cold-start shard ${{ matrix.shard }})::{}" || true
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -511,7 +521,7 @@ jobs:
         if: always()
         run: |
           [ -f cold-start-results.txt ] || { echo "::error title=release cold start::no results file"; exit 0; }
-          grep -E '^(SUMMARY|FAIL|INFO)' cold-start-results.txt | sed 's/%/%25/g' | tr '\n' '\r' \
+          grep -E '^(SUMMARY|RECREATE|FAIL|INFO)' cold-start-results.txt | sed 's/%/%25/g' | tr '\n' '\r' \
             | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::notice title=release cold start shard ${{ matrix.shard }}::{}" || true
       - name: Cold-start evidence
         if: always()

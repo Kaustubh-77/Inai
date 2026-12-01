@@ -54,5 +54,23 @@ for i in $(seq 1 "$COLD_STARTS"); do
 done
 
 note "SUMMARY|shard=$SHARD|passed=$ok/$COLD_STARTS"
+
+# Regression check for I19 (activity recreation with saved state): one more cold start, then a
+# system font size change and back; the same process must survive.
+release_cold_start "shard${SHARD}-recreate-launch" "$WAIT_S" "$EVIDENCE"
+if [ "$RL_OK" -eq 1 ]; then
+  release_recreate_check "shard${SHARD}-recreate" "$EVIDENCE"
+  if [ "$RR_OK" -eq 1 ]; then
+    note "RECREATE|shard=$SHARD|PASS|font size 1.3 then 1.0, same process"
+  else
+    note "RECREATE|shard=$SHARD|FAIL|$RR_DETAIL"
+    fail "shard $SHARD: activity recreation failed ($RR_DETAIL)"
+    grep -a -E "FATAL|Exception|Error|Process:|Caused by" "$EVIDENCE/shard${SHARD}-recreate-crash-buffer.txt" 2>/dev/null \
+      | head -n 12 | sed -E 's/^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ [A-Z] [^:]*: ?//; s/^/INFO|recreate crash: /' | tee -a "$LOG"
+  fi
+else
+  note "RECREATE|shard=$SHARD|FAIL|launch before the check failed: $RL_DETAIL"
+  fail "shard $SHARD: launch before the recreation check failed ($RL_DETAIL)"
+fi
 if [ "$FAILED" -ne 0 ]; then echo "RELEASE COLD-START STRESS FAILED"; exit 1; fi
 echo "RELEASE COLD-START STRESS PASSED"
