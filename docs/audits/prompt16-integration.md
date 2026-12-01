@@ -1,6 +1,6 @@
 # Prompt 16: final integration audit
 
-Date: 2026-12-01. Branch `m1/backend-conversation-vertical-slice`. Android-first; iOS deferred. Not committed or CI-verified yet (each push needs owner approval).
+Date: 2026-12-01. Branch `m1/backend-conversation-vertical-slice`. Android-first; iOS deferred. Committed and pushed with approval (`c6f5559` and follow-up fixes up to `bf9562a`); CI-verified in run 46626659640 (all five jobs passed). Nothing was merged, released or deployed.
 
 ## Scope and method
 Three traces across layers, each checked against the code before any change:
@@ -30,7 +30,8 @@ Three traces across layers, each checked against the code before any change:
 | I15 | A rename dropped because its conversation was merged away is not shown to the user | Low | Open | The `dropped` count is returned but not displayed |
 | I16 | The bundled CI build (`__DEV__` false) resolves `config` to the fail-closed `.invalid` endpoints, so the app UI cannot be driven against the test backend | Info | By design | The e2e self-test drives the engine, REST client and store directly; the UI is covered by Jest |
 | I17 | A silent microphone produces no transcript: the server opens a provider session only for chunks the native VAD marks as speech | Info | By design | The e2e job feeds a synthetic speech-band signal into the emulator microphone |
-| I18 | **App crash** (`ForegroundServiceDidNotStartInTimeException`) when a recording fails or stops before the foreground service has called `startForeground()`, for example a stream refused at once for consent, an already active stream, an unavailable language or failed authentication. Found by the e2e job (run 46609386328) | High | Fixed (CI pending) | The engine never stops the service before `startForeground()`: a stop requested while the start is pending happens in `onServiceReady`, once the service is in the foreground; a later start of the same service is kept |
+| I18 | **App crash** (`ForegroundServiceDidNotStartInTimeException`) when a recording fails or stops before the foreground service has called `startForeground()`, for example a stream refused at once for consent, an already active stream, an unavailable language or failed authentication. Found by the e2e job (run 46609386328) | High | Fixed (CI-verified, runs 46619964783 onwards: the consent-refused start no longer crashes) | The engine never stops the service before `startForeground()`: a stop requested while the start is pending happens in `onServiceReady`, once the service is in the foreground; a later start of the same service is kept. Device check still needed |
+| I19 | The signed staging release crashed once within 15 s of launch on the emulator (run 46606451760); crash details were not captured then | Medium | **Open** | Passed in runs 46609386328, 46619964783, 46623310724 and 46626659640. Crash lines are now copied into the results, so a recurrence will be diagnosable. Unexplained; include in device test R4 |
 
 ## End-to-end validation path (new)
 CI job `android-e2e-record` (`.github/workflows/integration-ci.yml`), self-test phase `e2e-record` (`app/src/selftest/RecordSelfTest.tsx`), driver `.github/scripts/android_e2e_record.sh`, signal `.github/scripts/make_test_signal.py`.
@@ -49,7 +50,18 @@ CI job `android-e2e-record` (`.github/workflows/integration-ci.yml`), self-test 
 
 **First CI run (46603586337, commit `c6f5559`): failed, test-harness defect.** The emulator microphone path worked as far as capture: real `AudioRecord` reached `capturing`. Consent enforcement, account isolation, deletion and the on-disk wipe checks all passed. The second stream (after consent) never connected and repeated `auth_token_unavailable`. The engine clears its in-memory token whenever capture stops or fails (by design: tokens never outlive a recording). The app hands a token over before every start and answers `auth.token_required` through `installTokenBridge`. The self-test had passed a token only once, before the refused stream, and installed no bridge. The self-test now follows the app's flow (the real `installTokenBridge` with a loopback test session, plus configure and token before each start), and logs the connectivity sequence and token requests. No product code or check was weakened.
 
-**Status:** see `docs/progress.md` for the latest run. Running headless emulator audio through PulseAudio is not proven on GitHub runners. If the virtual microphone delivers silence, the job fails at `transcript_final_received`, and the server progress line will show `provider_sessions=0`. It is emulator evidence only; it says nothing about physical microphones, real speech or a real ASR provider.
+**Status:** see `docs/progress.md` for the latest run.
+
+**CI history of the job (commits after `c6f5559`), each failure diagnosed before the next change:**
+| Run | Result | Finding | Change |
+|---|---|---|---|
+| 46603586337 | Failed | The self-test passed a token only once; the engine clears it after a failed capture | The self-test follows the app's token flow (test harness) |
+| 46606451760 | Failed | Transport and backend worked (401 chunks accepted), but no chunk was speech; the connectivity check read the wrong field | Level and VAD diagnostics (debuggable builds only, numbers only); check reads `EngineStatus.connectivity` |
+| 46609386328 | Failed | **App crash** `ForegroundServiceDidNotStartInTimeException` (I18); the emulator opened no PulseAudio stream | I18 fixed in `AudioEngine`; host and emulator audio diagnostics |
+| 46619964783, 46623310724 | Failed | Capture at the correct frame rate, but every frame was digital silence (`max_dbfs=-120.0`); `hostmicon` returned OK, the QEMU binary links libpulse, yet the running headless emulator never connected to PulseAudio | Emulator runs with a window on a virtual X display (Xvfb) instead of `-no-window` |
+| **46626659640** | **Passed** | All 21 in-app checks and the on-disk checks passed: consent refusal and acceptance, real `AudioRecord` capture, VAD detected the synthetic signal (`provider_sessions=1`), `transcript.final` received and persisted on the server with `original_text`, sync into the SQLCipher store, read after reopen, offline edit then sync with the original preserved, account isolation (local and server 404), account deletion (`account_deleted`), store and key gone, no audio files | |
+
+The test was not weakened at any point: the recording path, the VAD gate and every assertion are unchanged since the first run, except the connectivity check, which now reads the field that actually carries connectivity. Running headless emulator audio through PulseAudio is not proven on GitHub runners. If the virtual microphone delivers silence, the job fails at `transcript_final_received`, and the server progress line will show `provider_sessions=0`. It is emulator evidence only; it says nothing about physical microphones, real speech or a real ASR provider.
 
 ## Local verification (2026-12-01)
 | Check | Result |
@@ -59,4 +71,4 @@ CI job `android-e2e-record` (`.github/workflows/integration-ci.yml`), self-test 
 | Android: `testDebugUnitTest`, `lintDebug`, `assembleDebug` with the self-test bundle (arm64-v8a) | Passed; 68 JVM tests, 4 skipped (backend end-to-end, CI only); the self-test bundle contains the `e2e-record` phase |
 | Backend: Ruff | Passed (changed file: `tests/e2e/fake_stream_server.py`) |
 | Workflow YAML; `bash -n` on the new script; the synthetic signal (bursts at about -20 dBFS RMS, true silence between) | Passed |
-| Backend PostgreSQL suite, mypy, all CI jobs including `android-e2e-record` | **Not run**: awaiting approval to push |
+| Backend PostgreSQL suite, mypy, all CI jobs including `android-e2e-record` | Passed in CI run 46626659640 (commit `bf9562a`): backend 220 tests (Python 3.11, strict mypy, Ruff); app-js; Android JVM 68 tests and 4 transport end-to-end tests; encrypted-store, privacy and release jobs; end-to-end recording |

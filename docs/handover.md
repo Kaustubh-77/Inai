@@ -27,10 +27,10 @@ Android-first MVP of an accessibility-first live-caption app for deaf and hard-o
 | Fake ASR provider | Yes (development and tests only; refused outside `INAI_ENV=dev`) | CI | n/a |
 | Sarvam adapter | Yes, **disabled** | Mocked tests only | Never called; data terms unverified |
 | Android native engine (AudioRecord, VAD, chunker, foreground service, replay buffer, transport) | Yes | JVM tests; transport end-to-end against the real backend in CI (4 tests) | Physical microphones, OEM behaviour, screen lock, calls, long sessions |
-| End-to-end recording on Android (microphone to backend to encrypted store) | Yes (Prompt 16 CI job) | **Not yet run** (needs a push) | Physical device; real speech |
+| End-to-end recording on Android (microphone to backend to encrypted store) | Yes (Prompt 16 CI job) | Emulator in CI (run 46626659640): virtual microphone fed a synthetic signal, fake provider | Physical device; real speech; a real provider |
 | App UI (recording, history, detail, edit, settings, consent, deletion) | Yes | Jest (148 tests) | TalkBack, 200% font, Indic rendering on a device; deaf and hard-of-hearing users |
 | Encrypted offline store (SQLCipher, Keystore-wrapped key, wipe, backup exclusion) | Yes | Jest; emulator self-test in CI | Hardware-backed Keystore; OEM Keystore; restore to a new device |
-| Offline edits and sync (compare-and-set, conflicts, cursor expiry) | Yes | Jest; e2e job (pending first run) | Device, poor networks |
+| Offline edits and sync (compare-and-set, conflicts, cursor expiry) | Yes | Jest; emulator e2e job (run 46626659640) | Device, poor networks |
 | Privacy screen (FLAG_SECURE) | Yes | Emulator in CI | Device recents thumbnail |
 | Signed release build and guards | Yes | CI (throwaway key), APK inspection, emulator launch | Real upload key; Play |
 | App sign-in (Firebase) | **No** (T10.1) | n/a | n/a |
@@ -63,6 +63,8 @@ Each blocker is a task in `tasks.md` Milestone 10:
   - The store fails closed on `key_unavailable`.
 
 Other open decisions are the initial UI locales, the sign-in methods, VAD false-negative evaluation before Full-Day gating (A7), and the search strategy spike (T1.1).
+
+Open defect: the signed staging release crashed once within 15 seconds of launch on the CI emulator (run 46606451760, Prompt 16 audit I19). It passed in every later run. The cause is unknown, because crash details were not captured then; they are captured now. Include it in device test R4.
 
 ## 5. Physical-device testing requirements
 - **What to run:** `docs/testing/android-device-test-plan.md`, cases A1–A17 (capture lifecycle), P1–P14 (Keystore, privacy screen, consent, deletion, TalkBack, font scaling, Indic scripts, long transcripts, haptics, background start, long network loss) and R1–R6 (release builds: side-by-side install, user CA interception, misconfigured endpoint, lifecycle, `run-as` and backup, upgrade).

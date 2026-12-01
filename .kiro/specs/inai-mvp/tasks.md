@@ -335,7 +335,7 @@ Android-first scope. **Verified** means automated tests ran and passed (CI run I
 | T3.3 | Verified | |
 | T3.4 | Verified (emulator) | Device (hardware-backed Keystore); iOS deferred |
 | T3.5 | Verified (Jest) | Device |
-| T3.6 | Verified (Jest, emulator e2e pending first run) | Device |
+| T3.6 | Verified (Jest; emulator e2e run 46626659640) | Device |
 | T4.1 | Implemented | Provisional values; design note and measurements open |
 | T4.2 | Implemented | Device |
 | T4.3 | Deferred | iOS |
