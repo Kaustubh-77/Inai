@@ -166,26 +166,34 @@ fi
 #    This is an emulator check only; it is not evidence of behaviour on physical devices.
 if [ -n "${RELEASE_APK:-}" ]; then
   RPKG=com.inai.staging
+  # Process-scoped launch check shared with the cold-start stress test (T10.0).
+  # shellcheck source=release_launch.sh
+  . "$(dirname "$0")/release_launch.sh"
   if adb install -r "$RELEASE_APK" > /dev/null; then
     pass "release: the staging APK installs"
-    adb logcat -c
-    adb shell am start -W -n "$RPKG/com.inai.MainActivity" > /dev/null
-    sleep 15
-    if adb logcat -d | grep -a -q "FATAL EXCEPTION"; then
-      fail "release: the app crashed after launch"
-      adb logcat -d -s AndroidRuntime:E | head -n 40 | sed 's/^/    /'
-      # Into the results file (and so the annotations): exception class, message and process.
-      adb logcat -d -s AndroidRuntime:E ReactNativeJS:E | grep -a -E "FATAL|Exception|Error|Process:|Caused by" \
-        | head -n 10 | sed 's/^.*: *\(.*\)$/INFO|release crash: \1/' | tee -a "$LOG"
+    release_cold_start "smoke" 15 "release-evidence"
+    note "INFO|release launch: status=${RL_STATUS:-none} total_ms=${RL_TOTAL_MS:-?} pid=${RL_PID_START:-none}->${RL_PID_END:-none} exit_reason=${RL_EXIT_REASON:-none}"
+    if [ "$RL_OWN_CRASH" = yes ] || [ -n "$RL_EXIT_REASON" ]; then
+      fail "release: the app crashed after launch (${RL_DETAIL})"
+      # Exception class, message and process of the release app's own crash, into the results.
+      grep -a -E "FATAL|Exception|Error|Process:|Caused by" "release-evidence/smoke-crash-buffer.txt" 2>/dev/null \
+        | head -n 12 | sed -E 's/^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ [A-Z] [^:]*: ?//; s/^/INFO|release crash: /' | tee -a "$LOG"
     else
-      pass "release: no crash within 15 s of launch"
+      pass "release: no crash within 15 s of launch (process ${RL_PID_START} still running, no exit record)"
     fi
-    if [ -n "$(adb shell pidof "$RPKG" | tr -d '\r')" ]; then
+    if [ "$RL_INAI_DEBUG_CRASH" = yes ]; then
+      # Not the release, but still our app: never ignored.
+      fail "release check: the debug build (com.inai) crashed during the release launch"
+    fi
+    if [ -n "$RL_OTHER_CRASHES" ]; then
+      note "INFO|release check: other processes crashed meanwhile: $RL_OTHER_CRASHES"
+    fi
+    if [ -n "$RL_PID_END" ] && [ "$RL_PID_END" = "$RL_PID_START" ]; then
       pass "release: the app process is running"
     else
-      fail "release: the app process is not running"
+      fail "release: the app process is not running (${RL_PID_START:-none} -> ${RL_PID_END:-none})"
     fi
-    if adb shell dumpsys window windows | grep -q "$RPKG/com.inai.MainActivity"; then
+    if [ "$RL_WINDOW" = yes ]; then
       pass "release: the main window is shown"
     else
       fail "release: the main window was not found"

@@ -295,7 +295,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-store-selftest
-          path: selftest-results.txt
+          path: |
+            selftest-results.txt
+            release-evidence/
           retention-days: 7
 
   android-e2e-record:
@@ -431,3 +433,92 @@ jobs:
             db-progress.txt
             fake-server.log
           retention-days: 7
+
+  android-release-cold-start:
+    # T10.0 (closes I19 with docs/audits/prompt16-integration.md): the signed staging release
+    # crashed once within 15 s of launch (run 46606451760) and the trace was not kept. Three
+    # independent emulator runs of 20 process-scoped cold starts each (60 in total); every
+    # failure keeps its crash buffer, exit-info and process log as an artifact.
+    # Emulator evidence only: not a physical-device result (device case R4 stays open).
+    needs: [backend, app-js, android-transport]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: App dependencies
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Android SDK packages pinned by the project
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install
+          "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - name: Throwaway upload key (this run only, never distributed)
+        run: |
+          pw=$(openssl rand -base64 32 | tr -d '\n')
+          echo "::add-mask::$pw"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway-upload.p12" -storetype PKCS12 \
+            -storepass "$pw" -keypass "$pw" -alias upload -keyalg RSA -keysize 3072 -validity 1 \
+            -dname "CN=Inai CI throwaway (not for distribution)" > /dev/null 2>&1
+          {
+            echo "INAI_UPLOAD_STORE_FILE=$RUNNER_TEMP/throwaway-upload.p12"
+            echo "INAI_UPLOAD_STORE_PASSWORD=$pw"
+            echo "INAI_UPLOAD_KEY_ALIAS=upload"
+            echo "INAI_UPLOAD_KEY_PASSWORD=$pw"
+          } >> "$GITHUB_ENV"
+      - name: Build the signed staging release APK (x86_64, dependency verification enforced)
+        working-directory: app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 -PinaiEnvironment=staging \
+            -PinaiApiBaseUrl=https://staging-api.inai.invalid -PinaiStreamUrl=wss://staging-api.inai.invalid/v1/stream \
+            --console=plain > ../../gradle-release-output.txt 2>&1 || status=$?
+          tail -n 40 ../../gradle-release-output.txt
+          exit ${status:-0}
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Cold-start the signed release on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          RELEASE_APK: app/android/app/build/outputs/apk/release/app-release.apk
+          COLD_STARTS: "20"
+          WAIT_S: "10"
+          SHARD: ${{ matrix.shard }}
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash .github/scripts/android_release_cold_start.sh
+      - name: Publish cold-start results
+        if: always()
+        run: |
+          [ -f cold-start-results.txt ] || { echo "::error title=release cold start::no results file"; exit 0; }
+          grep -E '^(SUMMARY|FAIL|INFO)' cold-start-results.txt | sed 's/%/%25/g' | tr '\n' '\r' \
+            | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::notice title=release cold start shard ${{ matrix.shard }}::{}" || true
+      - name: Cold-start evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-cold-start-shard-${{ matrix.shard }}
+          path: |
+            cold-start-results.txt
+            cold-start-evidence/
+          retention-days: 30
