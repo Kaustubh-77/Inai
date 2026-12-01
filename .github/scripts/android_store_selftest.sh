@@ -174,6 +174,9 @@ if [ -n "${RELEASE_APK:-}" ]; then
     if adb logcat -d | grep -a -q "FATAL EXCEPTION"; then
       fail "release: the app crashed after launch"
       adb logcat -d -s AndroidRuntime:E | head -n 40 | sed 's/^/    /'
+      # Into the results file (and so the annotations): exception class, message and process.
+      adb logcat -d -s AndroidRuntime:E ReactNativeJS:E | grep -a -E "FATAL|Exception|Error|Process:|Caused by" \
+        | head -n 10 | sed 's/^.*: *\(.*\)$/INFO|release crash: \1/' | tee -a "$LOG"
     else
       pass "release: no crash within 15 s of launch"
     fi

@@ -503,6 +503,13 @@ class AudioEngine private constructor(private val context: Context) {
     val frame = ShortArray(frameSamples)
     var samplesRead = 0L
     var lastMarker = 0L
+    // Debuggable builds only: aggregate input level and VAD decisions, for emulator and device
+    // diagnosis (is the microphone delivering signal, and does the VAD see speech?). Numbers
+    // only; never audio content. Release builds never create it.
+    val levelProbe =
+      if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+        LevelProbe()
+      else null
     while (capturing) {
       val n = record.read(frame, 0, frameSamples)
       if (n < 0) {
@@ -515,6 +522,7 @@ class AudioEngine private constructor(private val context: Context) {
       val offsetMs = segmentBaseMs + samplesRead * 1000L / rate
       samplesRead += n
       val speech = vad.process(frame, n, n * 1000 / rate)
+      levelProbe?.add(EnergyVad.frameDbfs(frame, n), speech)
       chunker.addFrame(frame, n, offsetMs, speech)
       if (segments != null) {
         if (status.captureState != CaptureState.CAPTURING) {
@@ -708,6 +716,40 @@ class AudioEngine private constructor(private val context: Context) {
         }
 
     fun isoAt(epochMs: Long): String = com.inai.audio.core.Protocol.isoUtc(epochMs)
+  }
+}
+
+/**
+ * Debuggable-build diagnostic (Prompt 16): every [INTERVAL_MS] of capture, logs the loudest
+ * frame level and how many frames the VAD classified as speech. Aggregate numbers only; never
+ * audio samples or content. Used to tell a silent input (emulator microphone) from a VAD
+ * rejection. Only the capture thread touches it.
+ */
+private class LevelProbe {
+  private var maxDbfs = -200.0
+  private var frames = 0
+  private var speechFrames = 0
+  private var windowStart = SystemClock.elapsedRealtime()
+
+  fun add(dbfs: Double, speech: Boolean) {
+    if (dbfs > maxDbfs) maxDbfs = dbfs
+    frames++
+    if (speech) speechFrames++
+    val now = SystemClock.elapsedRealtime()
+    if (now - windowStart >= INTERVAL_MS) {
+      Log.d(
+        "InaiAudioLevel",
+        "max_dbfs=${"%.1f".format(maxDbfs)} speech_frames=$speechFrames/$frames",
+      )
+      maxDbfs = -200.0
+      frames = 0
+      speechFrames = 0
+      windowStart = now
+    }
+  }
+
+  companion object {
+    const val INTERVAL_MS = 5_000L
   }
 }
 

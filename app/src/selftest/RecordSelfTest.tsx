@@ -233,14 +233,20 @@ export async function runRecordSelfTest(): Promise<number> {
       capturing?.captureState === 'capturing',
       `state=${capturing?.captureState}/${capturing?.interruption}`,
     );
+    // Connectivity is part of the engine status (EngineStatus.connectivity).
     const connected = await waitFor(
       () =>
+        statuses.some(s => s.connectivity === 'connected') ||
         events.some(e => e.type === 'connectivity' && e.status === 'connected')
           ? true
           : null,
       20_000,
     );
-    check('stream_connected', connected === true);
+    check(
+      'stream_connected',
+      connected === true,
+      `connectivity=${latest()?.connectivity}`,
+    );
     const final = await waitFor(
       () =>
         events.find(
@@ -260,9 +266,10 @@ export async function runRecordSelfTest(): Promise<number> {
     if (warnings.length) {
       note(`warnings=${warnings.join(',')}`);
     }
-    const connectivity = events
-      .filter(e => e.type === 'connectivity')
-      .map(e => (e as { status: string }).status);
+    // Connectivity transitions as the engine reported them (status changes only).
+    const connectivity = statuses
+      .map(s => s.connectivity)
+      .filter((c, i, all) => i === 0 || c !== all[i - 1]);
     note(
       `connectivity=${connectivity.join('>') || 'none'} token_requests=${
         auth.requests
