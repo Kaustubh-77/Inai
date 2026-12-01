@@ -20,7 +20,12 @@ class MainActivity : ReactActivity() {
     // Privacy screen setting: applied before any content is drawn, so the first recents
     // thumbnail after a cold start is already hidden.
     DeviceSettings.applySecureScreen(this, DeviceSettings.isSecureScreen(this))
-    super.onCreate(savedInstanceState)
+    // No saved state is passed on (react-native-screens requirement). When Android recreates
+    // the activity (a configuration change it does not handle itself, such as the system font
+    // size, or a restore after process death), restoring the screen fragments throws
+    // "Screen fragments should never be restored" and the app crashes (T10.0, I19). React
+    // Native renders the screens again from JS state instead.
+    super.onCreate(null)
   }
 
   /**
