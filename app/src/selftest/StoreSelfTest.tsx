@@ -231,10 +231,30 @@ export async function runStoreSelfTest(phase: Phase): Promise<number> {
   return failures;
 }
 
+/**
+ * The root component can mount more than once in one process (for example when the activity is
+ * recreated on a freshly booted emulator). Two concurrent runs of a phase would interfere: the
+ * second run's destroyEncryptedStore() deletes the key while the first is opening the store.
+ * Each phase therefore runs at most once per process; a repeated mount reuses the first result.
+ */
+const startedPhases = new Map<Phase, Promise<number>>();
+
+export function runStoreSelfTestOnce(phase: Phase): Promise<number> {
+  const existing = startedPhases.get(phase);
+  if (existing) {
+    // eslint-disable-next-line no-console
+    console.log(`INAI_SELFTEST_NOTE|${phase}|repeated_mount_reused_result`);
+    return existing;
+  }
+  const run = runStoreSelfTest(phase);
+  startedPhases.set(phase, run);
+  return run;
+}
+
 export default function StoreSelfTest({ phase }: { phase: Phase }) {
   const [status, setStatus] = useState('running');
   useEffect(() => {
-    void runStoreSelfTest(phase).then(n =>
+    void runStoreSelfTestOnce(phase).then(n =>
       setStatus(n === 0 ? 'passed' : 'failed'),
     );
   }, [phase]);

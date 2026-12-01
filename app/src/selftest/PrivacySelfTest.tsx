@@ -107,10 +107,25 @@ export async function runPrivacySelfTest(phase: Phase): Promise<number> {
   return failures;
 }
 
+/** Each phase runs at most once per process, even if the root mounts again (see StoreSelfTest). */
+const startedPhases = new Map<Phase, Promise<number>>();
+
+export function runPrivacySelfTestOnce(phase: Phase): Promise<number> {
+  const existing = startedPhases.get(phase);
+  if (existing) {
+    // eslint-disable-next-line no-console
+    console.log(`INAI_SELFTEST_NOTE|${phase}|repeated_mount_reused_result`);
+    return existing;
+  }
+  const run = runPrivacySelfTest(phase);
+  startedPhases.set(phase, run);
+  return run;
+}
+
 export default function PrivacySelfTest({ phase }: { phase: Phase }) {
   const [status, setStatus] = useState('running');
   useEffect(() => {
-    void runPrivacySelfTest(phase).then(n =>
+    void runPrivacySelfTestOnce(phase).then(n =>
       setStatus(n === 0 ? 'passed' : 'failed'),
     );
   }, [phase]);
