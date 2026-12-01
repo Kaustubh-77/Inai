@@ -118,10 +118,16 @@ expect_secure() {
 
 run_phase privacy-on
 expect_secure yes "after enabling"
-# Cold start without the self-test: MainActivity must apply the stored setting before drawing.
+# Cold start without the self-test: MainActivity must apply the stored setting before drawing,
+# and the normal app (AppContext re-applies the stored preference) must keep it enabled.
 adb shell am force-stop "$PKG"
 adb shell am start -n "$PKG/.MainActivity" > /dev/null
 expect_secure yes "after a cold start"
+if on_device "cat $SETTINGS" | grep -q 'hideInAppSwitcher&quot;:true'; then
+  pass "the hide-in-app-switcher preference is still enabled after a cold start"
+else
+  fail "the hide-in-app-switcher preference is not enabled in $SETTINGS after a cold start"
+fi
 if on_device "cat $SETTINGS" | grep -q 'name="native.secure_screen" value="true"'; then
   pass "the privacy setting is stored natively"
 else

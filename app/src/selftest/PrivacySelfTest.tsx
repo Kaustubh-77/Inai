@@ -3,14 +3,36 @@
  * builds only, reached through index.selftest.js). The CI script checks the window flags and the
  * settings file from outside the app. Synthetic values only.
  *
- *   privacy-on   persist a marker value, read it back, enable the privacy screen (FLAG_SECURE)
- *   privacy-off  read the marker after a restart, disable the privacy screen
+ *   privacy-on   persist a marker value, read it back, store the "hide in app switcher"
+ *                preference (as the Settings screen does) and enable the privacy screen
+ *   privacy-off  read the marker after a restart, clear the preference, disable the privacy screen
  */
 
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 
 import NativeDeviceSettings from '../native/specs/NativeInaiDeviceSettings';
+import {
+  PREFS_KEY,
+  parseStoredPreferences,
+  serializePreferences,
+} from '../state/deviceSettings';
+
+/**
+ * Stores the "hide in app switcher" preference as the Settings screen does (AppContext persists
+ * it under PREFS_KEY). On a normal cold start AppContext re-applies this stored preference, so
+ * setting only the native flag would be overwritten and would not reflect a real user state.
+ */
+async function storeHideInAppSwitcher(
+  native: NonNullable<typeof NativeDeviceSettings>,
+  enabled: boolean,
+): Promise<void> {
+  const current = parseStoredPreferences(await native.getValue(PREFS_KEY));
+  await native.setValue(
+    PREFS_KEY,
+    serializePreferences({ ...current, hideInAppSwitcher: enabled }),
+  );
+}
 
 export const PRIVACY_MARKER = 'INAI_SETTINGS_MARKER_51c9';
 
@@ -48,6 +70,12 @@ export async function runPrivacySelfTest(phase: Phase): Promise<number> {
           rejected = true;
         }
         check('invalid_key_rejected', rejected);
+        await storeHideInAppSwitcher(native, true);
+        check(
+          'preference_stored',
+          parseStoredPreferences(await native.getValue(PREFS_KEY))
+            .hideInAppSwitcher === true,
+        );
         await native.setSecureScreen(true);
         check('secure_screen_on', true);
       } else {
@@ -60,6 +88,7 @@ export async function runPrivacySelfTest(phase: Phase): Promise<number> {
           'value_removed',
           (await native.getValue('selftest.marker')) === null,
         );
+        await storeHideInAppSwitcher(native, false);
         await native.setSecureScreen(false);
         check('secure_screen_off', true);
       }
