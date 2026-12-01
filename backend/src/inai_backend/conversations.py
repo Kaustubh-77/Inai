@@ -260,19 +260,57 @@ def day_history(
     return [by_date[k] for k in sorted(by_date, reverse=True)]
 
 
-def check_processed(session: Session, user_id: uuid.UUID, op_id: uuid.UUID) -> int | None:
-    value = session.execute(
-        text("SELECT response_status FROM processed_operations WHERE user_id = :u AND op_id = :o"),
+def operation_key(name: str, *ids: uuid.UUID) -> str:
+    """What an Idempotency-Key is bound to: an operation name and its target IDs. Never content."""
+    return ":".join([name, *(str(i) for i in ids)])
+
+
+def idempotency_key_reused() -> ApiError:
+    return ApiError(
+        422,
+        "idempotency_key_reused",
+        "This Idempotency-Key was already used for a different request",
+        detail="Use a new Idempotency-Key for each operation.",
+    )
+
+
+def check_processed(
+    session: Session, user_id: uuid.UUID, op_id: uuid.UUID, operation: str
+) -> int | None:
+    """Status of an already processed operation with this key, or None if the key is new.
+    Raises ``idempotency_key_reused`` if the key was used for a different operation."""
+    row = session.execute(
+        text(
+            "SELECT response_status, operation FROM processed_operations"
+            " WHERE user_id = :u AND op_id = :o"
+        ),
+        {"u": user_id, "o": op_id},
+    ).one_or_none()
+    if row is None:
+        return None
+    # NULL: written before keys were bound to operations (0004); accepted as before.
+    if row.operation is not None and row.operation != operation:
+        raise idempotency_key_reused()
+    return int(row.response_status)
+
+
+def record_processed(
+    session: Session, user_id: uuid.UUID, op_id: uuid.UUID, status: int, operation: str
+) -> None:
+    """Records the key for ``operation``. If a concurrent request already recorded the same key
+    for a different operation, raises ``idempotency_key_reused`` so this transaction rolls back."""
+    inserted = session.execute(
+        text(
+            "INSERT INTO processed_operations (user_id, op_id, response_status, operation)"
+            " VALUES (:u, :o, :s, :op) ON CONFLICT (user_id, op_id) DO NOTHING RETURNING op_id"
+        ),
+        {"u": user_id, "o": op_id, "s": status, "op": operation},
+    ).scalar_one_or_none()
+    if inserted is not None:
+        return
+    existing = session.execute(
+        text("SELECT operation FROM processed_operations WHERE user_id = :u AND op_id = :o"),
         {"u": user_id, "o": op_id},
     ).scalar_one_or_none()
-    return int(value) if value is not None else None
-
-
-def record_processed(session: Session, user_id: uuid.UUID, op_id: uuid.UUID, status: int) -> None:
-    session.execute(
-        text(
-            "INSERT INTO processed_operations (user_id, op_id, response_status) VALUES (:u, :o, :s)"
-            " ON CONFLICT (user_id, op_id) DO NOTHING"
-        ),
-        {"u": user_id, "o": op_id, "s": status},
-    )
+    if existing is not None and existing != operation:
+        raise idempotency_key_reused()

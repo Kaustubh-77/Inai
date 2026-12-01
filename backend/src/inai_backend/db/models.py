@@ -353,6 +353,9 @@ class ProcessedOperation(Base):
     op_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     response_status: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     processed_at: Mapped[dt.datetime] = _tstz(nullable=False, default_now=True)
+    # Operation name and target IDs the key was first used for (0004); never request content.
+    # NULL only for rows written before 0004.
+    operation: Mapped[str | None] = mapped_column(Text)
 
 
 class DeletedAccount(Base):

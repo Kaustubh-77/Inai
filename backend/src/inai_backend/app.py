@@ -34,8 +34,10 @@ from inai_backend.config import ConfigError, Settings
 from inai_backend.db.session import Database, make_engine
 from inai_backend.errors import install_error_handlers
 from inai_backend.languages.catalog import LanguageCatalog
+from inai_backend.log_redaction import install_log_redaction
 from inai_backend.streaming import service
 from inai_backend.streaming.handler import stream_endpoint
+from inai_backend.streaming.limits import StreamLimiter
 from inai_backend.streaming.protocol import CloseCode
 from inai_backend.streaming.registry import StreamRegistry
 
@@ -88,6 +90,8 @@ def create_app(
     directory: AccountDirectory | None = None,
     run_sweeper: bool = True,
 ) -> FastAPI:
+    # Query strings (search terms) never reach this process's logs (audit S17).
+    install_log_redaction()
     capabilities = provider.capabilities
     services = Services(
         settings=settings,
@@ -99,6 +103,7 @@ def create_app(
             settings.language_catalog_path, capabilities.provider_id, settings.asr_region
         ),
         registry=StreamRegistry(),
+        limits=StreamLimiter(settings.stream_limits),
         audio_formats=tuple(capabilities.audio_formats),
         directory=directory,
     )

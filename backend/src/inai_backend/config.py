@@ -7,8 +7,10 @@ Nothing here is a secret; the database URL may contain a password and is never l
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from inai_backend.streaming.limits import StreamLimitSettings
 
 DEFAULT_CATALOG_PATH = Path(__file__).resolve().parent / "languages" / "catalog.json"
 
@@ -86,6 +88,13 @@ class Settings:
     required_notices: tuple[tuple[str, str], ...] = ()
     # "dev" allows development-only collaborators (fake ASR provider, Firebase Auth emulator).
     environment: str = "production"
+    # WebSocket connection and event limits (audit S9). Initial abuse bounds; tune by measurement.
+    stream_limits: StreamLimitSettings = field(default_factory=StreamLimitSettings)
+
+    def __post_init__(self) -> None:
+        if self.stream_limits.audio_bytes_burst < self.max_chunk_bytes:
+            # A maximum-size chunk would never fit and every recording would be refused.
+            raise ConfigError("INAI_WS_AUDIO_BYTES_BURST must be at least INAI_MAX_CHUNK_BYTES")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -118,7 +127,27 @@ class Settings:
                 ("recording_responsibility", _version(e, "INAI_RECORDING_NOTICE_VERSION")),
             ),
             environment=_environment(e),
+            stream_limits=_stream_limits(e),
         )
+
+
+def _stream_limits(env: Mapping[str, str]) -> StreamLimitSettings:
+    d = StreamLimitSettings()
+    return StreamLimitSettings(
+        max_pending_auth=_positive_int(env, "INAI_WS_MAX_PENDING_AUTH", d.max_pending_auth),
+        max_connections_per_user=_positive_int(
+            env, "INAI_WS_MAX_CONNECTIONS_PER_USER", d.max_connections_per_user
+        ),
+        user_connects_per_minute=_positive_int(
+            env, "INAI_WS_USER_CONNECTS_PER_MINUTE", d.user_connects_per_minute
+        ),
+        text_burst=_positive_int(env, "INAI_WS_TEXT_BURST", d.text_burst),
+        text_per_s=_positive_float(env, "INAI_WS_TEXT_PER_S", d.text_per_s),
+        audio_frames_burst=_positive_int(env, "INAI_WS_AUDIO_FRAMES_BURST", d.audio_frames_burst),
+        audio_frames_per_s=_positive_float(env, "INAI_WS_AUDIO_FRAMES_PER_S", d.audio_frames_per_s),
+        audio_bytes_burst=_positive_int(env, "INAI_WS_AUDIO_BYTES_BURST", d.audio_bytes_burst),
+        audio_bytes_per_s=_positive_int(env, "INAI_WS_AUDIO_BYTES_PER_S", d.audio_bytes_per_s),
+    )
 
 
 def _version(env: Mapping[str, str], name: str) -> str:

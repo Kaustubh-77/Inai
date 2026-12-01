@@ -145,11 +145,16 @@ async def create_conversation(
         )
     new = conv.NewConversation(conversation_id, body.local_date, body.timezone, body.title)
     now = services.clock.now()
+    op = conv.operation_key("create_conversation", conversation_id)
 
     def work(session: Any) -> tuple[dict[str, Any], bool]:
+        if op_id is not None:
+            # Refuses a key that was used for a different operation; a retry of this create is
+            # answered by the deterministic id below (created=False, 200).
+            conv.check_processed(session, user.id, op_id, op)
         row, created = conv.create_specific_conversation(session, user.id, new, now)
         if op_id is not None:
-            conv.record_processed(session, user.id, op_id, 201)
+            conv.record_processed(session, user.id, op_id, 201, op)
         return row, created
 
     row, created = await run_in_threadpool(services.db.run, work)
@@ -207,13 +212,16 @@ async def end_paused_stream(
     reconnecting stream is never ended this way."""
     op_id = parse_idempotency_key(idempotency_key)
     now = services.clock.now()
+    op = conv.operation_key("end_paused_stream", client_stream_id)
 
     def work(session: Any) -> tuple[service.RemoteEndOutcome, uuid.UUID | None]:
+        if op_id is not None:
+            conv.check_processed(session, user.id, op_id, op)
         outcome, conversation_id = service.end_paused_remotely(
             session, user.id, client_stream_id, now
         )
         if op_id is not None and outcome is not service.RemoteEndOutcome.NOT_FOUND:
-            conv.record_processed(session, user.id, op_id, 200)
+            conv.record_processed(session, user.id, op_id, 200, op)
         return outcome, conversation_id
 
     outcome, conversation_id = await run_in_threadpool(services.db.run, work)

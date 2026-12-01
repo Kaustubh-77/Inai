@@ -82,35 +82,175 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+/**
+ * Release configuration (Prompt 15). Nothing secret is stored in the repository.
+ *
+ * Environment: every release build names its environment; there is no default, so a staging
+ * build cannot be mistaken for production or the reverse.
+ *   inaiEnvironment  staging | production   (staging installs as com.inai.staging, "Inai Staging")
+ *   inaiApiBaseUrl   https://host[:port][/path]
+ *   inaiStreamUrl    wss://host[:port]/path
+ * Debug builds use environment "dev" and the local backend defaults in src/config.ts.
+ *
+ * Upload signing: read from environment variables (CI secrets) or the user-level
+ * ~/.gradle/gradle.properties, never from this repository. Release packaging fails without
+ * them; the debug key is never used for release.
+ *   INAI_UPLOAD_STORE_FILE, INAI_UPLOAD_STORE_PASSWORD, INAI_UPLOAD_KEY_ALIAS,
+ *   INAI_UPLOAD_KEY_PASSWORD   (or the Gradle properties inaiUploadStoreFile, ...)
+ *
+ * Versioning: inaiVersionCode (positive integer) and inaiVersionName; defaults 1 and "1.0".
+ */
+def inaiSetting = { String property, String envName ->
+    def value = project.findProperty(property) ?: System.getenv(envName)
+    return value == null ? null : value.toString().trim()
+}
+def inaiEnvironment = inaiSetting("inaiEnvironment", "INAI_ENVIRONMENT")
+def inaiApiBaseUrl = inaiSetting("inaiApiBaseUrl", "INAI_API_BASE_URL") ?: ""
+def inaiStreamUrl = inaiSetting("inaiStreamUrl", "INAI_STREAM_URL") ?: ""
+def releaseSigning = [
+    storeFile    : inaiSetting("inaiUploadStoreFile", "INAI_UPLOAD_STORE_FILE"),
+    storePassword: inaiSetting("inaiUploadStorePassword", "INAI_UPLOAD_STORE_PASSWORD"),
+    keyAlias     : inaiSetting("inaiUploadKeyAlias", "INAI_UPLOAD_KEY_ALIAS"),
+    keyPassword  : inaiSetting("inaiUploadKeyPassword", "INAI_UPLOAD_KEY_PASSWORD"),
+]
+def releaseSigningComplete = releaseSigning.values().every { it }
+def inaiVersionCode = (inaiSetting("inaiVersionCode", "INAI_VERSION_CODE") ?: "1")
+def inaiVersionName = inaiSetting("inaiVersionName", "INAI_VERSION_NAME") ?: "1.0"
+if (!(inaiVersionCode ==~ /[1-9][0-9]{0,9}/) || inaiVersionCode.toLong() > 2100000000L) {
+    throw new GradleException("inaiVersionCode must be a positive integer up to 2100000000")
+}
+def isStaging = inaiEnvironment == "staging"
+/** A Java string literal for buildConfigField (values are validated before release builds run). */
+def javaString = { String value -> '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"' }
+
+/** Endpoint checks for release builds: TLS only, no credentials, query or fragment. */
+def inaiEndpointProblem = { String name, String value, String scheme ->
+    if (!value) return "${name} must be set"
+    URI uri
+    try {
+        uri = new URI(value)
+    } catch (URISyntaxException ignored) {
+        return "${name} is not a valid URL"
+    }
+    if (uri.scheme != scheme) return "${name} must use ${scheme}://"
+    if (!uri.host) return "${name} must name a host"
+    if (uri.rawUserInfo != null) return "${name} must not contain credentials"
+    if (uri.rawQuery != null || uri.rawFragment != null) return "${name} must not contain a query or fragment"
+    def host = uri.host.toLowerCase()
+    if (host == "localhost" || host == "10.0.2.2" || host.startsWith("127.") || host == "[::1]") {
+        return "${name} must not point at a local or emulator host in a release build"
+    }
+    return null
+}
+
+def validateInaiReleaseConfig = tasks.register("validateInaiReleaseConfig") {
+    group = "verification"
+    description = "Checks the release environment and endpoints (no default environment)."
+    doLast {
+        def problems = []
+        if (!(inaiEnvironment in ["staging", "production"])) {
+            problems << "inaiEnvironment must be 'staging' or 'production' for a release build"
+        }
+        def api = inaiEndpointProblem("inaiApiBaseUrl", inaiApiBaseUrl, "https")
+        def stream = inaiEndpointProblem("inaiStreamUrl", inaiStreamUrl, "wss")
+        if (api) problems << api
+        if (stream) problems << stream
+        if (!api && !stream && new URI(inaiApiBaseUrl).host != new URI(inaiStreamUrl).host) {
+            problems << "inaiApiBaseUrl and inaiStreamUrl must use the same host"
+        }
+        if (!problems.isEmpty()) {
+            throw new GradleException("Release configuration is invalid:\n  - " + problems.join("\n  - "))
+        }
+    }
+}
+
+def validateInaiReleaseSigning = tasks.register("validateInaiReleaseSigning") {
+    group = "verification"
+    description = "Refuses to package a release without the upload key, or with the debug key."
+    doLast {
+        if (!releaseSigningComplete) {
+            def missing = releaseSigning.findAll { !it.value }.collect { it.key }
+            throw new GradleException(
+                "Release signing is not configured (missing: ${missing.join(', ')}). Set the INAI_UPLOAD_* " +
+                "environment variables or user-level Gradle properties. The debug key is never used for release.")
+        }
+        def store = file(releaseSigning.storeFile)
+        if (!store.isFile()) {
+            throw new GradleException("The upload keystore file does not exist")
+        }
+        if (store.canonicalPath == file("debug.keystore").canonicalPath || releaseSigning.keyAlias == "androiddebugkey") {
+            throw new GradleException("The debug keystore must not be used to sign a release build")
+        }
+        def keyStore = java.security.KeyStore.getInstance(store, releaseSigning.storePassword.toCharArray())
+        def cert = keyStore.getCertificate(releaseSigning.keyAlias)
+        if (cert == null) {
+            throw new GradleException("The upload keystore has no certificate for the configured alias")
+        }
+        def subject = cert.subjectX500Principal.name
+        if (subject.contains("CN=Android Debug")) {
+            throw new GradleException("The upload certificate is an Android debug certificate")
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    // Every release variant task depends on preReleaseBuild; packaging and bundle signing need the key.
+    if (task.name == "preReleaseBuild") {
+        task.dependsOn(validateInaiReleaseConfig)
+    }
+    if (task.name == "packageRelease" || task.name == "signReleaseBundle" || task.name == "bundleRelease") {
+        task.dependsOn(validateInaiReleaseSigning)
+    }
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.inai"
+    buildFeatures {
+        buildConfig true
+    }
     defaultConfig {
-        applicationId "com.inai"
+        // Staging installs alongside production and keeps its own data, Keystore key and settings.
+        applicationId isStaging ? "com.inai.staging" : "com.inai"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode inaiVersionCode.toInteger()
+        versionName isStaging ? "${inaiVersionName}-staging" : inaiVersionName
+        manifestPlaceholders = [appLabel: isStaging ? "Inai Staging" : "Inai"]
     }
     signingConfigs {
         debug {
+            // Debug builds only. Release builds never use this key (validateInaiReleaseSigning).
             storeFile file('debug.keystore')
             storePassword 'android'
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (releaseSigningComplete) {
+            release {
+                storeFile file(releaseSigning.storeFile)
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+            buildConfigField "String", "INAI_ENVIRONMENT", '"dev"'
+            buildConfigField "String", "INAI_API_BASE_URL", '""'
+            buildConfigField "String", "INAI_STREAM_URL", '""'
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Upload key only; with no signing configured, packaging fails (never the debug key).
+            signingConfig releaseSigningComplete ? signingConfigs.release : null
+            buildConfigField "String", "INAI_ENVIRONMENT", javaString(inaiEnvironment ?: "")
+            buildConfigField "String", "INAI_API_BASE_URL", javaString(inaiApiBaseUrl)
+            buildConfigField "String", "INAI_STREAM_URL", javaString(inaiStreamUrl)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }

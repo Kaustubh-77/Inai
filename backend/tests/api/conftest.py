@@ -1,9 +1,11 @@
 """Application-level test harness (REST + WebSocket) on a fresh PostgreSQL schema per test."""
 
+import dataclasses
 import datetime as dt
 import os
 import uuid
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from alembic import command
@@ -84,11 +86,18 @@ def required_notices() -> tuple[tuple[str, str], ...]:
 
 
 @pytest.fixture
+def settings_overrides() -> dict[str, Any]:
+    """Settings fields to replace for one test module (for example tighter stream limits)."""
+    return {}
+
+
+@pytest.fixture
 def harness(
     app_engine: Engine,
     database_url: str,
     asr_config: FakeAsrConfig,
     required_notices: tuple[tuple[str, str], ...],
+    settings_overrides: dict[str, Any],
 ) -> Iterator[Harness]:
     settings = Settings(
         database_url=database_url,
@@ -99,6 +108,7 @@ def harness(
         message_page_limit=50,
         required_notices=required_notices,
     )
+    settings = dataclasses.replace(settings, **settings_overrides)
     clock = ManualClock(START)
     verifier = FakeVerifier(clock)
     directory = FakeDirectory(verifier)

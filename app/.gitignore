@@ -33,6 +33,13 @@ local.properties
 .cxx/
 *.keystore
 !debug.keystore
+# Release upload keys and their passwords never belong in the repository (Prompt 15).
+*.jks
+*.p12
+*.pfx
+*.pem
+keystore.properties
+upload-key*
 .kotlin/
 
 # node.js

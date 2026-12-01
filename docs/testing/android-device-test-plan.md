@@ -54,3 +54,15 @@ These need a physical Android device. Emulator results do not count for them. Re
 | P14 | Network loss for longer than the replay window, then recovery | One gap shown inline and in the banner; no duplicated captions; no invented text |
 
 Also outstanding: usability and caption-readability sessions with deaf and hard-of-hearing participants (consent and recruitment plan needed), and legal/privacy review before real-user streaming.
+
+## Prompt 15 additions: release builds (not yet run)
+Use a staging release signed with a non-debug key (`docs/release/android-release.md`). Emulator results (CI section 8) do not count for these.
+
+| # | Case | Expected |
+|---|---|---|
+| R1 | Install the staging release next to a production or debug build | Both installed (`com.inai.staging` and `com.inai`), labelled "Inai Staging" and "Inai", with separate data. Clearing one does not touch the other |
+| R2 | A user-installed CA certificate plus an intercepting proxy on the device | TLS to the backend fails; no request is readable in the proxy. Debug builds may differ |
+| R3 | Release build pointed at an unreachable or misconfigured endpoint | Clear offline or error state; no crash; nothing is sent to any other host |
+| R4 | Cold start, background, return, screen lock during recording (release build, not debuggable) | As the A cases, with the release build. No developer menu, no Metro connection attempts |
+| R5 | `adb shell run-as <package>` and `adb backup`/`bmgr backupnow` on the release build | `run-as` refused (not debuggable); backup refused |
+| R6 | Upgrade from the previous release (same signing key, higher `versionCode`) | Local store, settings and the privacy screen survive the upgrade; pending edits still sync |

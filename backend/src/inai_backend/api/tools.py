@@ -22,7 +22,7 @@ from inai_backend.api.deps import (
     verify_principal,
 )
 from inai_backend.auth.verifier import VerifierUnavailable
-from inai_backend.conversations import check_processed, record_processed
+from inai_backend.conversations import check_processed, operation_key, record_processed
 from inai_backend.errors import ApiError, not_found
 from inai_backend.streaming.protocol import CloseCode
 
@@ -88,8 +88,12 @@ async def _run(services: Any, fn: Any) -> Any:
     return await run_in_threadpool(services.db.run, fn)
 
 
-def _already_processed(session: Any, user_id: uuid.UUID, op_id: uuid.UUID | None) -> bool:
-    return op_id is not None and check_processed(session, user_id, op_id) is not None
+def _already_processed(
+    session: Any, user_id: uuid.UUID, op_id: uuid.UUID | None, operation: str
+) -> bool:
+    """True if this key was already processed for this operation; a key reused for a different
+    operation is refused (``idempotency_key_reused``)."""
+    return op_id is not None and check_processed(session, user_id, op_id, operation) is not None
 
 
 # --- edit, revert, rename ------------------------------------------------------------------
@@ -105,15 +109,16 @@ async def patch_message(
 ) -> dict[str, Any]:
     op_id = parse_idempotency_key(idempotency_key)
     now = services.clock.now()
+    op = operation_key("edit_message", message_id)
 
     def work(session: Any) -> dict[str, Any]:
-        if _already_processed(session, user.id, op_id):
+        if _already_processed(session, user.id, op_id, op):
             return transcripts.get_message(session, user.id, message_id)
         row = transcripts.edit_message(
             session, user.id, message_id, body.edited_text, body.expected_edited_text, now
         )
         if op_id is not None:
-            record_processed(session, user.id, op_id, 200)
+            record_processed(session, user.id, op_id, 200, op)
         return row
 
     result: dict[str, Any] = await _run(services, work)
@@ -129,9 +134,10 @@ async def patch_conversation(
     idempotency_key: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
     op_id = parse_idempotency_key(idempotency_key)
+    op = operation_key("rename_conversation", conversation_id)
 
     def work(session: Any) -> dict[str, Any]:
-        if _already_processed(session, user.id, op_id):
+        if _already_processed(session, user.id, op_id, op):
             row = transcripts._conversation_out(session, user.id, conversation_id)
             if row is None:
                 raise not_found()
@@ -140,7 +146,7 @@ async def patch_conversation(
             session, user.id, conversation_id, body.title, body.expected_title
         )
         if op_id is not None:
-            record_processed(session, user.id, op_id, 200)
+            record_processed(session, user.id, op_id, 200, op)
         return row
 
     result: dict[str, Any] = await _run(services, work)
@@ -183,13 +189,14 @@ async def delete_conversation(
     idempotency_key: Annotated[str | None, Header()] = None,
 ) -> Response:
     op_id = parse_idempotency_key(idempotency_key)
+    op = operation_key("delete_conversation", conversation_id)
 
     def work(session: Any) -> None:
-        if _already_processed(session, user.id, op_id):
+        if _already_processed(session, user.id, op_id, op):
             return
         transcripts.delete_conversation(session, user.id, conversation_id)
         if op_id is not None:
-            record_processed(session, user.id, op_id, 204)
+            record_processed(session, user.id, op_id, 204, op)
 
     await _run(services, work)
     return Response(status_code=204)
@@ -203,13 +210,14 @@ async def delete_day(
     idempotency_key: Annotated[str | None, Header()] = None,
 ) -> Response:
     op_id = parse_idempotency_key(idempotency_key)
+    op = operation_key("delete_day_session", day_id)
 
     def work(session: Any) -> None:
-        if _already_processed(session, user.id, op_id):
+        if _already_processed(session, user.id, op_id, op):
             return
         transcripts.delete_day_session(session, user.id, day_id)
         if op_id is not None:
-            record_processed(session, user.id, op_id, 204)
+            record_processed(session, user.id, op_id, 204, op)
 
     await _run(services, work)
     return Response(status_code=204)
@@ -231,9 +239,10 @@ async def split(
     new_id = body.new_conversation_id or (
         uuid.uuid5(SPLIT_NAMESPACE, f"{user.id}:{op_id}") if op_id else uuid.uuid4()
     )
+    op = operation_key("split_conversation", conversation_id, body.at_message_id, new_id)
 
     def work(session: Any) -> dict[str, Any] | None:
-        if _already_processed(session, user.id, op_id):
+        if _already_processed(session, user.id, op_id, op):
             parent = transcripts._conversation_out(session, user.id, conversation_id)
             child = transcripts._conversation_out(session, user.id, new_id)
             if parent is None or child is None:
@@ -243,7 +252,7 @@ async def split(
             session, user.id, conversation_id, body.at_message_id, new_id, body.title
         )
         if op_id is not None:
-            record_processed(session, user.id, op_id, 201)
+            record_processed(session, user.id, op_id, 201, op)
         return {
             "conversation": result.conversation,
             "new_conversation": result.new_conversation,
@@ -265,9 +274,10 @@ async def merge(
     idempotency_key: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
     op_id = parse_idempotency_key(idempotency_key)
+    op = operation_key("merge_conversations", conversation_id, body.other_conversation_id)
 
     def work(session: Any) -> dict[str, Any]:
-        if _already_processed(session, user.id, op_id):
+        if _already_processed(session, user.id, op_id, op):
             for candidate in (conversation_id, body.other_conversation_id):
                 row = transcripts._conversation_out(session, user.id, candidate)
                 if row is not None:
@@ -277,7 +287,7 @@ async def merge(
             session, user.id, conversation_id, body.other_conversation_id
         )
         if op_id is not None:
-            record_processed(session, user.id, op_id, 200)
+            record_processed(session, user.id, op_id, 200, op)
         return {
             "conversation": result.conversation,
             "merged_conversation_id": result.merged_conversation_id,

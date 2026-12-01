@@ -1,6 +1,6 @@
 # Implementation progress (16-prompt roadmap)
 
-Update this file at each milestone so work can resume without repeating steps. Nothing is committed yet; all work is on branch `m1/backend-conversation-vertical-slice` pending owner approval.
+Update this file at each milestone so work can resume without repeating steps. Work is on branch `m1/backend-conversation-vertical-slice`; every commit and push needs the owner's approval.
 
 | Prompt | Status | Evidence |
 |---|---|---|
@@ -17,7 +17,9 @@ Update this file at each milestone so work can resume without repeating steps. N
 | 11 Live transcription | App support done; device run pending | `docs/testing/live-transcription-e2e.md` |
 | 12 Full-Day hybrid | Implemented; see the Prompt 12 section below | `days.py`, `SegmentDetector.kt`, `test_full_day.py` |
 | 13 History, editing, offline store, sync | Implemented and verified locally (Jest, Android JVM, Android build); not pushed (awaiting approval); device runtime unverified | `src/store`, `src/sync`, `com/inai/store`, validation doc D1 |
-| 14-16 | Not started | |
+| 14 Privacy, security, accessibility | Accepted; CI-verified (run 46579061307, commit `282fb8f`) | `docs/audits/prompt14-privacy-security-accessibility.md` |
+| 15 Android release preparation | Implemented; verified locally where possible. **Not committed or CI-verified** (awaiting approval to push) | `docs/release/android-release.md`, `docs/audits/prompt15-android-release.md`, `docs/legal/third-party-licenses.md` |
+| 16 | Not started | |
 
 ## Blockers
 - **Windows Application Control is permanent for this project.** It blocks psycopg's `pq` DLL, and `cryptography` when Python runs detached. Nothing may be changed or bypassed. Database-backed tests (backend suite, Android end-to-end) run only in GitHub Actions. A local pure-Python driver (pg8000) was tried and removed: it does not support the libpq `options` the fixtures use, and would diverge from production. Locally runnable: Ruff, mypy, non-database pytest, test collection, Android JVM tests and build, JS checks.

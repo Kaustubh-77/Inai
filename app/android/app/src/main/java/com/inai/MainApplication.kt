@@ -19,6 +19,7 @@ class MainApplication : Application(), ReactApplication {
           add(InaiAudioEnginePackage())
           add(com.inai.store.InaiKeyStorePackage())
           add(com.inai.settings.InaiDeviceSettingsPackage())
+          add(com.inai.settings.InaiBuildInfoPackage())
         },
     )
   }

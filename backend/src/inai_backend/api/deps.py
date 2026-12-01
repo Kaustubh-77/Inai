@@ -20,6 +20,7 @@ from inai_backend.config import Settings
 from inai_backend.db.session import Database
 from inai_backend.errors import ApiError, unauthenticated
 from inai_backend.languages.catalog import LanguageCatalog
+from inai_backend.streaming.limits import StreamLimiter
 from inai_backend.streaming.registry import StreamRegistry
 
 
@@ -31,6 +32,8 @@ class Services:
     clock: Clock
     catalog: LanguageCatalog
     registry: StreamRegistry
+    # WebSocket connection and event limits, shared by every connection in this process.
+    limits: StreamLimiter
     # Audio formats accepted by the active ASR adapter; clients must pick one, never assume.
     audio_formats: tuple[str, ...] = ()
     # Identity-provider account operations (account deletion). None: deletion unavailable.

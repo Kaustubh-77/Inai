@@ -46,8 +46,8 @@ jobs:
           --health-cmd "pg_isready -U inai_ci -d inai_ci"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv python install 3.11
       - run: uv sync --locked
       - name: Format check
@@ -70,8 +70,8 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           cache: npm
@@ -95,13 +95,13 @@ jobs:
           --health-cmd "pg_isready -U inai_ci -d inai_ci"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv python install 3.11
       - name: Backend dependencies
         working-directory: backend
         run: uv sync --locked
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           cache: npm
@@ -109,7 +109,7 @@ jobs:
       - name: App dependencies (React Native Gradle plugin and autolinking need node_modules)
         working-directory: app
         run: npm ci --no-audit --no-fund
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
@@ -150,7 +150,7 @@ jobs:
             | xargs -0 -I{} echo "::notice title=android-e2e runner tail::{}" || true
       - name: Test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-test-reports
           path: app/android/app/build/test-results/testDebugUnitTest/*.xml
@@ -162,10 +162,10 @@ jobs:
     # Emulator keys are software-backed; hardware-backed Keystore behaviour needs a physical device.
     needs: [backend, app-js, android-transport]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           cache: npm
@@ -173,7 +173,7 @@ jobs:
       - name: App dependencies
         working-directory: app
         run: npm ci --no-audit --no-fund
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
@@ -190,22 +190,82 @@ jobs:
             > ../../gradle-apk-output.txt 2>&1 || status=$?
           tail -n 40 ../../gradle-apk-output.txt
           exit ${status:-0}
-      - name: Release manifest disables cleartext traffic and backups
+      - name: Release guards refuse unsafe builds
+        # Each case must fail. A guard that stopped failing would let a release build without
+        # an environment, or with the debug key, through.
+        working-directory: app/android
+        env:
+          REL_ENV: -PinaiEnvironment=staging -PinaiApiBaseUrl=https://staging-api.inai.invalid -PinaiStreamUrl=wss://staging-api.inai.invalid/v1/stream
+        run: |
+          expect_failure() {
+            local label=$1; shift
+            if "$@" --console=plain > guard-output.txt 2>&1; then
+              echo "::error title=release guard::$label was accepted"; exit 1
+            fi
+            grep -q "$GUARD_MESSAGE" guard-output.txt \
+              || { tail -n 30 guard-output.txt; echo "::error title=release guard::$label failed for another reason"; exit 1; }
+            echo "refused as expected: $label"
+          }
+          GUARD_MESSAGE="inaiEnvironment must be" expect_failure "a release without an environment" \
+            ./gradlew :app:validateInaiReleaseConfig
+          GUARD_MESSAGE="must use https" expect_failure "a cleartext API endpoint" \
+            ./gradlew :app:validateInaiReleaseConfig -PinaiEnvironment=production \
+            -PinaiApiBaseUrl=http://api.inai.invalid -PinaiStreamUrl=wss://api.inai.invalid/v1/stream
+          GUARD_MESSAGE="Release signing is not configured" expect_failure "a release without the upload key" \
+            ./gradlew :app:validateInaiReleaseSigning $REL_ENV
+          GUARD_MESSAGE="debug keystore must not be used" expect_failure "a release signed with the debug key" \
+            env INAI_UPLOAD_STORE_FILE="$PWD/app/debug.keystore" INAI_UPLOAD_STORE_PASSWORD=android \
+            INAI_UPLOAD_KEY_ALIAS=androiddebugkey INAI_UPLOAD_KEY_PASSWORD=android \
+            ./gradlew :app:validateInaiReleaseSigning $REL_ENV
+          # The guards are wired into the real release tasks, not only callable by name.
+          ./gradlew :app:assembleRelease --dry-run $REL_ENV --console=plain > dry-run.txt 2>&1
+          grep -q ":app:validateInaiReleaseConfig" dry-run.txt && grep -q ":app:validateInaiReleaseSigning" dry-run.txt \
+            || { echo "::error title=release guard::assembleRelease does not run the release guards"; exit 1; }
+          rm -f guard-output.txt dry-run.txt
+      - name: Throwaway upload key (this run only, never distributed)
+        # Generated per run in the runner's temp directory; not a secret of the project and never
+        # used outside this job. Real upload keys stay outside CI until release signing is approved.
+        run: |
+          pw=$(openssl rand -base64 32 | tr -d '\n')
+          echo "::add-mask::$pw"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway-upload.p12" -storetype PKCS12 \
+            -storepass "$pw" -keypass "$pw" -alias upload -keyalg RSA -keysize 3072 -validity 1 \
+            -dname "CN=Inai CI throwaway (not for distribution)" > /dev/null 2>&1
+          sha=$(keytool -list -v -keystore "$RUNNER_TEMP/throwaway-upload.p12" -storepass "$pw" -alias upload \
+            | sed -n 's/^.*SHA256: *//p' | tr -d ':' | tr 'A-F' 'a-f')
+          {
+            echo "INAI_UPLOAD_STORE_FILE=$RUNNER_TEMP/throwaway-upload.p12"
+            echo "INAI_UPLOAD_STORE_PASSWORD=$pw"
+            echo "INAI_UPLOAD_KEY_ALIAS=upload"
+            echo "INAI_UPLOAD_KEY_PASSWORD=$pw"
+            echo "THROWAWAY_CERT_SHA256=$sha"
+          } >> "$GITHUB_ENV"
+      - name: Build the signed staging release APK (x86_64, dependency verification enforced)
         working-directory: app/android
         run: |
-          ./gradlew :app:processReleaseMainManifest --console=plain > ../../gradle-manifest-output.txt 2>&1 \
-            || { tail -n 40 ../../gradle-manifest-output.txt; exit 1; }
-          manifest=app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml
-          grep -q 'android:usesCleartextTraffic="false"' "$manifest" \
-            || { echo "::error title=release manifest::cleartext traffic is not disabled"; exit 1; }
-          grep -q 'android:allowBackup="false"' "$manifest" \
-            || { echo "::error title=release manifest::backups are not disabled"; exit 1; }
-          echo "::notice title=release manifest::usesCleartextTraffic=false, allowBackup=false"
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 -PinaiEnvironment=staging \
+            -PinaiApiBaseUrl=https://staging-api.inai.invalid -PinaiStreamUrl=wss://staging-api.inai.invalid/v1/stream \
+            --console=plain > ../../gradle-release-output.txt 2>&1 || status=$?
+          tail -n 40 ../../gradle-release-output.txt
+          exit ${status:-0}
+      - name: Inspect the release APK (signer, manifest, permissions, network policy, bundle)
+        run: |
+          python3 .github/scripts/check_release_apk.py \
+            --apk app/android/app/build/outputs/apk/release/app-release.apk \
+            --manifest app/android/app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml \
+            --environment staging --api-host staging-api.inai.invalid \
+            --build-tools "$ANDROID_HOME/build-tools/37.0.0" \
+            --debug-keystore app/android/app/debug.keystore \
+            --expected-cert-sha256 "$THROWAWAY_CERT_SHA256" | tee release-apk-checks.txt
+          echo "::notice title=release APK::$(tail -n 1 release-apk-checks.txt)"
       - name: Gradle failure summary
         if: failure()
         run: |
-          grep -n -A12 "What went wrong" gradle-apk-output.txt | head -n 30 | sed 's/%/%25/g' \
-            | tr '\n' '\r' | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::error title=gradle failure::{}" || true
+          for f in gradle-apk-output.txt gradle-release-output.txt; do
+            [ -f "$f" ] || continue
+            grep -n -A12 "What went wrong" "$f" | head -n 30 | sed 's/%/%25/g' \
+              | tr '\n' '\r' | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::error title=gradle failure ($f)::{}" || true
+          done
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -213,7 +273,10 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Encrypted store self-test on an emulator
         # reactivecircus/android-emulator-runner v2.38.0, pinned by commit.
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          # Also smoke-tests the signed staging release (section 8 of the script).
+          RELEASE_APK: app/android/app/build/outputs/apk/release/app-release.apk
         with:
           api-level: 34
           target: google_apis
@@ -229,7 +292,7 @@ jobs:
             | sed 's/\r/%0A/g' | xargs -0 -I{} echo "::notice title=store-selftest results::{}" || true
       - name: Self-test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-store-selftest
           path: selftest-results.txt

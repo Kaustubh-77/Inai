@@ -67,6 +67,9 @@ class StreamConnection:
         self.token_expires_at: dt.datetime | None = None
         self.runtime: StreamRuntime | None = None
         self.ended = False
+        self.rates = services.limits.connection_rates()
+        self._pending_slot = False
+        self._user_slot: uuid.UUID | None = None
 
     # --- helpers --------------------------------------------------------------------------
 
@@ -102,13 +105,24 @@ class StreamConnection:
     async def run(self) -> None:
         await self.ws.accept()
         self.out.start()
+        limits = self.s.limits
         try:
+            if not limits.try_enter_pending():
+                log.warning("stream_rate_limited kind=pending_auth")
+                await self.close(CloseCode.RATE_LIMITED)
+            self._pending_slot = True
             await self._authenticate()
+            limits.leave_pending()
+            self._pending_slot = False
             while True:
                 message = await self._receive()
                 if message.get("bytes") is not None:
+                    if not self.rates.allow_audio(len(message["bytes"])):
+                        await self._rate_limited("audio")
                     await self._on_audio(message["bytes"])
                 elif message.get("text") is not None:
+                    if not self.rates.allow_text():
+                        await self._rate_limited("text")
                     await self._on_text(message["text"])
         except _Closed:
             pass
@@ -123,8 +137,19 @@ class StreamConnection:
             with contextlib.suppress(_Closed):
                 await self.close(CloseCode.SERVER_ERROR)
         finally:
+            if self._pending_slot:
+                limits.leave_pending()
+                self._pending_slot = False
+            if self._user_slot is not None:
+                limits.leave_user(self._user_slot)
+                self._user_slot = None
             await self._detach()
             await self.out.wait_closed()
+
+    async def _rate_limited(self, kind: str) -> NoReturn:
+        # Kind only: no identifiers, tokens or content in logs.
+        log.warning("stream_rate_limited kind=%s", kind)
+        await self.close(CloseCode.RATE_LIMITED)
 
     async def _receive(self) -> dict[str, Any]:
         timeout = None
@@ -161,6 +186,10 @@ class StreamConnection:
             user = await self.db(lambda s: provision_user(s, principal.subject))
         except AccountDeleted:
             await self.close(CloseCode.AUTH_FAILED)
+        if not self.s.limits.try_enter_user(user.id):
+            log.warning("stream_rate_limited kind=user_connections")
+            await self.close(CloseCode.RATE_LIMITED)
+        self._user_slot = user.id
         self.user_id, self.subject = user.id, principal.subject
         self.token_expires_at = principal.expires_at
         await self.out.send(
