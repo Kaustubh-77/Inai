@@ -26,7 +26,14 @@ adb shell svc power stayon true
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard 2>/dev/null || true
 # Route the host audio input (the synthetic signal) to the virtual microphone.
-adb emu avd hostmicon > /dev/null 2>&1 || note "INFO|adb emu avd hostmicon not available"
+hostmic=$(adb emu avd hostmicon 2>&1 | tr '\r\n' '  ')
+note "INFO|adb emu avd hostmicon: ${hostmic:-no output}"
+# Which audio backends this emulator build has (diagnosis of the host audio path).
+EMU_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/emulator"
+note "INFO|emulator audio help: $("$EMU_DIR/emulator" -help-all 2>&1 | grep -i -E 'audio|microphone|mic' | tr -s ' ' | tr '\n' ';' | head -c 600)"
+note "INFO|emulator pulse libraries: $(ls "$EMU_DIR"/lib64 "$EMU_DIR"/lib64/* 2>/dev/null | grep -i -E 'pulse|asound|audio' | tr '\n' ' ' | head -c 300)"
+note "INFO|qemu links: $(ldd "$EMU_DIR"/qemu/linux-x86_64/qemu-system-x86_64 2>/dev/null | grep -i -E 'pulse|asound' | tr -s ' ' | tr '\n' ';' | head -c 300)"
+note "INFO|host libpulse: $(ldconfig -p 2>/dev/null | grep -m2 -o 'libpulse[^ ]*' | tr '\n' ' ')"
 
 adb logcat -c
 adb shell am force-stop "$PKG"
