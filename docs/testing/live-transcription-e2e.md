@@ -1,6 +1,6 @@
 # Live transcription end to end (Prompt 11 / T5.2)
 
-Status: **automated parts verified in CI. Informal physical-phone demo runs were done on 2026-12-01 and 2026-12-02** (fake provider and the local Sherpa test model, see `docs/testing/android-device-test-plan.md`). The formal device steps below have not been recorded as passed. Do not mark them passed without running them on a physical phone and recording the device, OS version, build and date.
+Status: **automated parts verified in CI. Informal physical-phone demo runs were done on 2026-12-01, 2026-12-02 and 2026-12-03** (fake provider and the local Sherpa test model; on 2026-12-03 with the Sherpa model on the branded build, see `docs/testing/android-device-test-plan.md`). The formal device steps below have not been recorded as passed. Do not mark them passed without running them on a physical phone and recording the device, OS version, build and date.
 
 ## What is verified automatically
 - Android `StreamClient` + OkHttp against the real FastAPI backend with the fake ASR provider (`BackendEndToEndTest`, run by `integration-ci`): auth, streaming, finals persisted once, dropped connection and resume, gap report, expiry with a continuing stream, one-active-stream rejection, stop.

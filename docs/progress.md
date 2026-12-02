@@ -143,7 +143,7 @@ See `docs/audits/prompt15-android-release.md` (signing, staging, network policy,
   - Indian-English accuracy.
 - **Local only, never commit:** `app/src/config.ts` (`DEV_TARGET='device'`, `devTestBackendAuth: true`).
 
-## Android branding: launcher icon, start-up screen, notification icon (2026-12-02; uncommitted)
+## Android branding: launcher icon, start-up screen, notification icon (2026-12-02 to 2026-12-03; committed in `15c1d7d`)
 - **Scope:** Android only. No new dependency (no `core-splashscreen`), no Gradle or verification-metadata change, no JavaScript, backend or iOS change. `app/src/config.ts` untouched.
 - **Source artwork:** `asset/inai_logo.png` (1376 × 768, opaque), read only and left unchanged (SHA-256 checked before and after). It is not committed. Provenance and usage rights are pending confirmation: `docs/legal/branding-artwork.md`.
 - **Derivation:** the mark was cut out of the off-white backdrop with a fitted background model. Clearly opaque mark pixels keep their original colours; only the anti-aliased edge band is un-mixed from the background. The backdrop, vignette, drop shadow and everything outside the mark are excluded. Derived sizes use uniform high-quality bilinear downscaling only (no stretching, redrawing or recolouring; the monochrome and notification layers are white with the mark's alpha, as Android requires). The generator and working files are kept outside the repository.
@@ -162,8 +162,9 @@ See `docs/audits/prompt15-android-release.md` (signing, staging, network policy,
   - cold start (about 0.9 s to first frame): system splash with the mark on white, then the identical window splash, then the app's first screen, with no dark or blank frame (frames captured about every 200 ms, three runs). An earlier version restored the background on the first mounted view and showed a dark frame for about 0.2 s; fixed by waiting for a full-window view with a background;
   - launcher icon in the app drawer: centred and unclipped under the device's mask, no fringe;
   - recording start, pause, resume and stop: the notification uses `ic_stat_inai`, shows the ear silhouette and switches between "Inai is listening" and "Inai is paused"; the notification and service end on stop.
+  - real speech through the local Sherpa-ONNX Zipformer test model on this branded build: live captions appeared while speaking and the conversation appeared in History (both observed by the tester); the finals were saved (one new conversation with two saved finals, stream ended with `user_stop`, 0 capture gaps, no backend errors).
+- **Checked (CI):** integration-ci run 46953610006 on commit `15c1d7d`, 8/8 jobs succeeded, including the Android release cold-start, store runtime and end-to-end recording jobs.
 - **Not yet verified:**
-  - the CI Android jobs;
   - cold start on API 24–30, and in light mode (the start-up screen is white in both modes by design);
   - the Android 13+ themed icon, the round icon and the legacy icons on a device;
   - the privacy screen (Recents thumbnail) and activity recovery after a system font-size change with this change;

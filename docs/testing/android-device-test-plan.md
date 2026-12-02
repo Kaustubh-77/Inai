@@ -40,9 +40,9 @@ These runs were demo rehearsals and diagnostics, not executions of the cases abo
 |---|---|
 | Device | Motorola edge 20 fusion |
 | Android | 13 |
-| Build | Debug build `com.inai` (versionName 1.0, versionCode 1), installed 2026-12-01. JavaScript came from Metro over `adb reverse`. Local-only settings `DEV_TARGET='device'` and `devTestBackendAuth: true`, not committed |
+| Build | Debug build `com.inai` (versionName 1.0, versionCode 1), installed 2026-12-01; the branded debug build (launcher icon, start-up screen, notification icon; commit `15c1d7d`) installed 2026-12-03. JavaScript came from Metro over `adb reverse`. Local-only settings `DEV_TARGET='device'` and `devTestBackendAuth: true`, not committed |
 | Backend | Local test server in Docker Desktop (`docs/demo/2026-12-04-demo-runbook.md`). Fake provider, or the local Sherpa test model (streaming Zipformer English) |
-| Dates | 2026-12-01 (evening) and 2026-12-02 |
+| Dates | 2026-12-01 (evening), 2026-12-02 and 2026-12-03 |
 
 Observed:
 - **Recording flow:** onboarding and consent, Specific Conversation recording, pause and resume, Stop. History, the transcript detail screen and editing worked with the encrypted local store.
@@ -60,6 +60,7 @@ Observed:
   - no backend warnings or errors;
   - pause and resume opened new provider sessions;
   - every stream ended with `user_stop` once the recording was stopped.
+- **Branded build with the local test model (2026-12-03):** live captions appeared while speaking and the conversation appeared in History (both observed by the tester); the finals were saved (one conversation, two finals, `user_stop`, 0 capture gaps, no backend errors). Accuracy was not re-measured; the English-only and Indian-English limitations above still apply.
 - **Not observed or not checked:** TalkBack, font scaling, Indic scripts, battery and OEM behaviour, calls, permission revocation, storage and backup checks, and long sessions. These remain formal cases.
 
 ## Prompt 14 additions (Android-first): not yet run
