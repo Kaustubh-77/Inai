@@ -17,6 +17,13 @@ dependencies = [
     "websockets>=17.4",
 ]
 
+[project.optional-dependencies]
+# Local open-source speech recognition (asr/sherpa.py). Optional: installed only with
+# `uv sync --extra sherpa`; the default backend and CI do not install it.
+sherpa = [
+    "sherpa-onnx>=2.0.3,<2.1",
+]
+
 [dependency-groups]
 dev = [
     "pytest",
@@ -60,4 +67,9 @@ packages = ["inai_backend"]
 
 [[tool.mypy.overrides]]
 module = ["firebase_admin", "firebase_admin.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Optional extra without type information; used only behind the Recognizer protocol.
+module = ["sherpa_onnx", "sherpa_onnx.*"]
 ignore_missing_imports = true

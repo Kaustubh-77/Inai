@@ -113,6 +113,57 @@ class ProviderSession:
     overlap_until: dt.datetime | None = None
 
 
+# Lead-in fed to a new provider session ahead of the first speech chunk: the device's VAD
+# reports speech only after the onset is already under way, so the chunks just before it hold
+# the start of the first word.
+PREROLL_MS = 400
+
+Chunk = tuple[int, int, int, bool, bytes]  # (seq, capture offset ms, duration ms, speech, payload)
+
+
+@dataclass
+class PreRoll:
+    """Bounded, in-memory lead-in of accepted chunks received while no provider session is open.
+
+    It holds at most ``limit_ms`` of audio, only chunks that are contiguous in both sequence
+    number and capture time, and it is emptied whenever the audio it holds can no longer lead
+    directly into the next chunk (taken by a new session, pause, stop, gap or discontinuity).
+    """
+
+    limit_ms: int = PREROLL_MS
+    chunks: collections.deque[Chunk] = field(default_factory=collections.deque)
+    total_ms: int = 0
+
+    def add(self, chunk: Chunk) -> None:
+        seq, offset, duration, _, _ = chunk
+        if self.chunks and not _leads_into(self.chunks[-1], seq, offset):
+            self.clear()  # never join audio across a discontinuity
+        if duration > self.limit_ms:
+            self.clear()  # a single chunk longer than the window is not kept
+            return
+        self.chunks.append(chunk)
+        self.total_ms += duration
+        while self.total_ms > self.limit_ms:
+            self.total_ms -= self.chunks.popleft()[2]
+
+    def take(self, seq: int, offset: int) -> list[Chunk]:
+        """Returns the buffered chunks if they lead directly into chunk ``seq`` at ``offset``
+        (otherwise nothing), and always empties the buffer."""
+        lead = list(self.chunks)
+        self.clear()
+        if not lead or not _leads_into(lead[-1], seq, offset):
+            return []
+        return lead
+
+    def clear(self) -> None:
+        self.chunks.clear()
+        self.total_ms = 0
+
+
+def _leads_into(previous: Chunk, seq: int, offset: int) -> bool:
+    return previous[0] + 1 == seq and previous[1] + previous[2] == offset
+
+
 @dataclass
 class StreamRuntime:
     user_id: uuid.UUID
@@ -133,6 +184,8 @@ class StreamRuntime:
         default_factory=collections.deque
     )
     recent_ms: int = 0
+    # Lead-in for the next provider session (in memory only, at most PREROLL_MS).
+    preroll: PreRoll = field(default_factory=PreRoll)
 
     def remember(self, chunk: tuple[int, int, int, bool, bytes], overlap_ms: int) -> None:
         if overlap_ms <= 0:
@@ -148,6 +201,8 @@ class StreamRuntime:
 
     async def stop_provider(self, *, flush: bool) -> None:
         """Finish (delivering pending finals) or abort the current provider session."""
+        # Pause, stop, rotation, expiry: buffered lead-in can no longer precede the next audio.
+        self.preroll.clear()
         current = self.provider_session
         self.provider_session = None
         if current is None:

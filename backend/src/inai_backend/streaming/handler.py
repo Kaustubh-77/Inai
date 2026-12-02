@@ -425,7 +425,7 @@ class StreamConnection:
                     header.vad_speech,
                     payload,
                 )
-            del payload  # audio is never retained beyond the provider hand-off
+            del payload  # beyond the hand-off, audio is kept only in the bounded pre-roll
         if outcome in (service.ChunkOutcome.ACCEPTED, service.ChunkOutcome.DUPLICATE):
             await self.out.send(server_message("audio.ack", stream_id, last_accepted_sequence=last))
         elif outcome is service.ChunkOutcome.OUT_OF_ORDER:
@@ -487,7 +487,11 @@ class StreamConnection:
         runtime.remember((seq, offset, duration, speech, payload), limits.overlap_ms)
         if current is None:
             if not speech and not replay:
-                return  # a provider session opens on the first speech chunk
+                # A provider session opens on the first speech chunk. Keep the last
+                # PREROLL_MS of audio before it (bounded, in memory) so the start of the first
+                # word, which precedes the device's speech detection, reaches the recogniser.
+                runtime.preroll.add((seq, offset, duration, speech, payload))
+                return
             user_id, stream_id = runtime.user_id, runtime.stream_id
             try:
                 asr = await self.provider.open_session(
@@ -495,10 +499,15 @@ class StreamConnection:
                 )
             except AsrError as exc:
                 log.warning("asr_open_failed code=%s", exc.code)
+                runtime.preroll.clear()  # this chunk is not sent: the lead-in no longer leads in
                 await self.out.send(
                     server_message("stream.warning", stream_id, code="provider_unavailable")
                 )
                 return
+            # After a forced rotation the overlap replay is the lead-in; otherwise the buffered
+            # pre-roll, only if it ends exactly where this chunk starts.
+            lead = [] if replay else runtime.preroll.take(seq, offset)
+            runtime.preroll.clear()
             ordinal = await self.db(lambda s: service.open_provider_session(s, user_id, stream_id))
             current = ProviderSession(ordinal=ordinal, asr=asr)
             if replay:
@@ -511,6 +520,11 @@ class StreamConnection:
                 await self._send_to_session(
                     current, r_seq, r_offset, r_duration, r_speech, r_payload
                 )
+            for l_seq, l_offset, l_duration, l_speech, l_payload in lead:
+                await self._send_to_session(
+                    current, l_seq, l_offset, l_duration, l_speech, l_payload
+                )
+            del lead
         sent = await self._send_to_session(current, seq, offset, duration, speech, payload)
         if not sent and runtime.provider_session is current and not retried:
             # The provider closed the session on its own (for example inactivity) before the
@@ -625,6 +639,7 @@ class StreamConnection:
         end = runtime.anchor.at(msg.end_offset_ms) if msg.end_offset_ms is not None else None
         if end is not None and end <= start:
             raise ProtocolError(CloseCode.PROTOCOL_ERROR, "gap_end_before_start")
+        runtime.preroll.clear()  # audio was lost: buffered lead-in must not cross the gap
         try:
             await self.db(
                 lambda s: gaps.report_client_gap(

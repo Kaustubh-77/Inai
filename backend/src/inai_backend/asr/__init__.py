@@ -2,7 +2,8 @@
 candidate implemented against its documented API, but it is not selected: it refuses to start
 unless its written data-handling terms (audio retention, logging, model training, processing
 location) have been verified and recorded (T0.2), and no language is offered until the catalog
-marks it verified with evidence.
+marks it verified with evidence. ``sherpa`` is a local open-source recogniser (optional extra):
+no audio leaves the server.
 """
 
 import os
@@ -33,4 +34,15 @@ def create_provider(name: str, env: Mapping[str, str] | None = None) -> AsrProvi
         from inai_backend.asr.sarvam import SarvamAsrProvider, SarvamConfig
 
         return SarvamAsrProvider(SarvamConfig(api_key=key))
+    if name == "sherpa":
+        # Local open-source recogniser: audio stays in this process and no key is involved.
+        # It refuses to start unless the model files match their published checksums.
+        model_dir = e.get("INAI_SHERPA_MODEL_DIR", "").strip()
+        if not model_dir:
+            raise ProviderNotAllowed(
+                "INAI_SHERPA_MODEL_DIR must point to the verified sherpa-onnx model directory"
+            )
+        from inai_backend.asr.sherpa import create_sherpa_provider
+
+        return create_sherpa_provider({"INAI_SHERPA_MODEL_DIR": model_dir})
     raise ValueError(f"ASR provider {name!r} is not available")
