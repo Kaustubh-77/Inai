@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Start-up window background (API 31+), shown after the system splash screen until React
+     Native has drawn its first content. It draws the launcher icon's foreground layer at the
+     size the system splash uses for an icon without a background (108 dp canvas shown at
+     288 dp), so the hand-over from the system splash does not change the mark. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android" android:opacity="opaque">
+    <item android:drawable="@color/splash_background" />
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:gravity="center"
+        android:drawable="@mipmap/ic_launcher_foreground" />
+</layer-list>

@@ -6,4 +6,11 @@
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
     </style>
 
+    <!-- MainActivity's start-up theme: AppTheme with a white window background showing the Inai
+         mark. MainActivity restores AppTheme's window background once React Native has drawn
+         its first content. -->
+    <style name="LaunchTheme" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/splash_screen</item>
+    </style>
+
 </resources>

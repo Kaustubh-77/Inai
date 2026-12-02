@@ -1,0 +1,10 @@
+<resources>
+
+    <!-- Android 12+: the system splash screen shows the adaptive launcher icon (the default when
+         windowSplashScreenAnimatedIcon is not set) on white, in light and dark mode. -->
+    <style name="LaunchTheme" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/splash_screen</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+    </style>
+
+</resources>

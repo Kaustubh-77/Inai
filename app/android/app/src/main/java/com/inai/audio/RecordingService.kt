@@ -97,7 +97,7 @@ class RecordingService : Service() {
           PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
       return NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(R.mipmap.ic_launcher)
+        .setSmallIcon(R.drawable.ic_stat_inai)
         .setContentTitle(
           context.getString(
             if (paused) R.string.recording_notification_paused

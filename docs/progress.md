@@ -142,3 +142,30 @@ See `docs/audits/prompt15-android-release.md` (signing, staging, network policy,
   - the formal device plan (informal phone evidence is in `docs/testing/android-device-test-plan.md`);
   - Indian-English accuracy.
 - **Local only, never commit:** `app/src/config.ts` (`DEV_TARGET='device'`, `devTestBackendAuth: true`).
+
+## Android branding: launcher icon, start-up screen, notification icon (2026-12-02; uncommitted)
+- **Scope:** Android only. No new dependency (no `core-splashscreen`), no Gradle or verification-metadata change, no JavaScript, backend or iOS change. `app/src/config.ts` untouched.
+- **Source artwork:** `asset/inai_logo.png` (1376 × 768, opaque), read only and left unchanged (SHA-256 checked before and after). It is not committed. Provenance and usage rights are pending confirmation: `docs/legal/branding-artwork.md`.
+- **Derivation:** the mark was cut out of the off-white backdrop with a fitted background model. Clearly opaque mark pixels keep their original colours; only the anti-aliased edge band is un-mixed from the background. The backdrop, vignette, drop shadow and everything outside the mark are excluded. Derived sizes use uniform high-quality bilinear downscaling only (no stretching, redrawing or recolouring; the monochrome and notification layers are white with the mark's alpha, as Android requires). The generator and working files are kept outside the repository.
+- **Launcher icon:**
+  - adaptive icon `mipmap-anydpi-v26/ic_launcher.xml` and `ic_launcher_round.xml`: white background (`@color/ic_launcher_background`), foreground and Android 13+ monochrome layers in `mipmap-{mdpi…xxxhdpi}` (108 dp canvas; mark about 52 × 64 dp, every pixel inside the 66 dp safe circle);
+  - legacy icons for API 24–25 replaced in all five densities: `ic_launcher.png` (white rounded square) and `ic_launcher_round.png` (white circle).
+- **Start-up screen (Option A, theme attributes):**
+  - `MainActivity` starts with `LaunchTheme` (parent `AppTheme`), whose window background is white with the mark: `drawable/splash_screen.xml` with `drawable-{mdpi…xxxhdpi}/splash_logo.png` (mark about 118 dp, 1:1 at xxxhdpi) on API 24–30;
+  - Android 12+ (`values-v31`): the system splash shows the adaptive launcher icon on `windowSplashScreenBackground` white; `drawable-v31/splash_screen.xml` then draws the same foreground layer at 288 dp, so the hand-over does not change the mark;
+  - `MainActivity` restores `AppTheme`'s window background once React Native shows a view with its own background that fills the window (its first real screen), with a 15 s fallback, so start-up shows the mark instead of an empty or dark window. Privacy-screen and saved-state handling are unchanged;
+  - white in light and dark mode.
+- **Notification icon:** `drawable-{mdpi…xxxhdpi}/ic_stat_inai.png` (white silhouette on transparency, 24 dp); `RecordingService` uses `R.drawable.ic_stat_inai` instead of `R.mipmap.ic_launcher`. No other notification or recording change.
+- **Checked (static only):** all 30 PNGs have the exact pixel sizes for their density, transparent corners, mark sizes within 3 px of the expected scaled size, launcher layers inside the safe circle, white-only monochrome and notification icons, and no light edge fringe. A preview sheet (launcher masks, safe zone, themed icon, legacy icons, notification icon, start-up mock-ups) was reviewed.
+- **Checked (local build, 2026-12-03):** `:app:testDebugUnitTest` (68 tests, 0 failures, 4 skipped), `:app:lintDebug` (0 errors; no warnings in branding files) and `:app:assembleDebug` pass.
+- **Checked (one Android 13 phone, debug build, dark mode, 2026-12-03):**
+  - cold start (about 0.9 s to first frame): system splash with the mark on white, then the identical window splash, then the app's first screen, with no dark or blank frame (frames captured about every 200 ms, three runs). An earlier version restored the background on the first mounted view and showed a dark frame for about 0.2 s; fixed by waiting for a full-window view with a background;
+  - launcher icon in the app drawer: centred and unclipped under the device's mask, no fringe;
+  - recording start, pause, resume and stop: the notification uses `ic_stat_inai`, shows the ear silhouette and switches between "Inai is listening" and "Inai is paused"; the notification and service end on stop.
+- **Not yet verified:**
+  - the CI Android jobs;
+  - cold start on API 24–30, and in light mode (the start-up screen is white in both modes by design);
+  - the Android 13+ themed icon, the round icon and the legacy icons on a device;
+  - the privacy screen (Recents thumbnail) and activity recovery after a system font-size change with this change;
+  - the notification icon at mdpi (24 px), where the three wave lines merge; larger densities are clear.
+- **Open:** artwork provenance and usage rights; a vector or transparent high-resolution master would make the Android 12+ start-up icon sharper (it is the launcher foreground, upscaled by the system).
