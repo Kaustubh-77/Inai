@@ -23,11 +23,31 @@ The npm tree also contains `caniuse-lite` (CC-BY-4.0). It is a build-time depend
 | OpenSSL 3.6.2 | `io.github.ronickg:openssl` prebuilt | Apache-2.0 | See above |
 | React Native native dependencies | Versions from React Native 0.88.1 `gradle/libs.versions.toml`, linked into `react-android`: Boost 1.83 (BSL-1.0), double-conversion 1.1.6 (BSD-3-Clause), fast_float 8.0.0 (Apache-2.0, MIT or BSL-1.0), fmt 12.1.0 (MIT), Folly 2024.11.18 (Apache-2.0), glog 0.3.5 (BSD-3-Clause), gflags 2.2.0 (BSD-3-Clause), nlohmann/json 3.11.2 (MIT) | As listed | Which of these are in the shipped `.so` files was not checked binary by binary |
 
+## Backend optional extra: local test speech recognition (reviewed 2026-12-02)
+This applies only to the backend's optional `sherpa` extra (`uv sync --extra sherpa`). The development test server uses it. It is **not in the Android APK** and not in the default backend or CI install, and the backend isn't distributed to users. Each licence was checked at its source:
+
+| Component | Version | Licence | Verified from | Notes |
+|---|---|---|---|---|
+| sherpa-onnx (k2-fsa) | 2.0.3 | Apache-2.0 | Upstream `LICENSE` (github.com/k2-fsa/sherpa-onnx) and the `LICENSE` file inside the installed wheel | Python package, in `backend/uv.lock` |
+| sherpa-onnx-core (k2-fsa) | 2.0.3 | Apache-2.0 | Installed package metadata (`License: Apache-2.0`) | Native libraries `libsherpa-onnx-c-api.so` and `libsherpa-onnx-cxx-api.so` |
+| ONNX Runtime (Microsoft) | Bundled in the sherpa-onnx wheel as `libonnxruntime.so`; version not determined | MIT | PyPI metadata for `onnxruntime` (Microsoft Corporation, "OSI Approved :: MIT License") | The exact bundled version, and its third-party notices file, are not checked |
+| alsa-lib (`libasound`) | Bundled in `sherpa_onnx.libs`; version not determined | LGPL-2.1 | Upstream `COPYING` (github.com/alsa-project/alsa-lib) | Weak copyleft. It creates obligations only if the library is distributed. Not distributed today |
+| Model `sherpa-onnx-streaming-zipformer-en-2023-06-26` | Hugging Face revision `672fbf1b30579d6585301139bb363f42a0ad4a24` | Apache-2.0 | The model's Hugging Face record (`cardData.license: apache-2.0`), at the exact pinned revision | Model files aren't in the repository. They're downloaded separately and checksum-verified before loading. The training data's (LibriSpeech) licence was not reviewed here |
+
+Obligations:
+- **Today:** none for distribution, because none of these is distributed.
+- **If the backend, a container image or an on-device build ever includes them:**
+  - ship the Apache-2.0 licence and any `NOTICE` files;
+  - ship the MIT notice for ONNX Runtime;
+  - meet LGPL-2.1 for `libasound`: the licence text, the source offer, and permission to relink.
+
+The Nemotron model was evaluated offline only, is not used by the project and is not listed.
+
 ## Obligations and open items
 - **L1 (release blocker): notices are neither shown nor shipped.** MIT, BSD and BSL require the copyright notice and licence text with binary distribution; Apache-2.0 requires the contents of any `NOTICE` file. The app has no "Open-source licences" screen and the APK has no notices file. Generate the notices text from this inventory, ship it in the app and make it reachable from Settings before any distribution, internal testing tracks included.
 - **L2:** collect the `NOTICE` files of the Apache-2.0 artefacts; this must be checked per artefact.
 - **L3:** confirm the React Native native dependencies and libSQL against the shipped `.so` files.
-- **L4:** the backend Python dependencies (`backend/uv.lock`) were not reviewed. The server is not distributed, but an AGPL dependency would still create obligations for network use. Not run locally (Windows Application Control blocks the backend virtual environment); it can run in CI.
+- **L4:** the backend Python dependencies (`backend/uv.lock`) were not reviewed, except the optional `sherpa` extra (section above, 2026-12-02). The server is not distributed, but an AGPL dependency would still create obligations for network use. Not run locally (Windows Application Control blocks the backend virtual environment); it can run in CI.
 - **L5 (security, not licensing):** no dependency vulnerability scan was run. Some shipped artefacts are old releases (for example OkHttp 4.9.2, pulled in by React Native). Run a scan (for example OSV) on `app/package-lock.json`, the release runtime classpath and `backend/uv.lock` before distribution.
 - Rerun the inventory on every dependency change and before every release.
 

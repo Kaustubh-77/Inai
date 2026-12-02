@@ -20,9 +20,10 @@ Update this file at each milestone so work can resume without repeating steps. W
 | 14 Privacy, security, accessibility | Accepted; CI-verified (run 46579061307, commit `282fb8f`) | `docs/audits/prompt14-privacy-security-accessibility.md` |
 | 15 Android release preparation | Implemented; CI-verified (runs 46593937090 and 46596436741, commits `5395435` and `f0b1c24`) | `docs/release/android-release.md`, `docs/audits/prompt15-android-release.md`, `docs/legal/third-party-licenses.md` |
 | 16 Final integration and handover | Implemented; CI-verified (run 46626659640, commit `bf9562a`; all five jobs including `android-e2e-record`) | `docs/handover.md`, `docs/audits/prompt16-integration.md`, `.kiro/specs/inai-mvp/tasks.md` (status and release tasks) |
+| Demo recovery and local test ASR (2026-12-01/02) | Implemented, **uncommitted**. Checked locally (Ruff, mypy, pytest without a database: 167 passed, 143 PostgreSQL tests skipped); not yet in CI | `asr/sherpa.py`, `streaming/registry.py` (pre-roll), `tests/e2e/fake_stream_server.py` (`--provider sherpa`, `--reuse-schema`), `docs/demo/2026-12-04-demo-runbook.md` |
 
 ## Blockers
-- **Windows Application Control is permanent for this project.** It blocks psycopg's `pq` DLL, and `cryptography` when Python runs detached. Nothing may be changed or bypassed. Database-backed tests (backend suite, Android end-to-end) run only in GitHub Actions. A local pure-Python driver (pg8000) was tried and removed: it does not support the libpq `options` the fixtures use, and would diverge from production. Locally runnable now: Ruff (standalone binary), mypy and pytest only for standard-library modules (a tooling-only Python 3.13 environment), Android JVM tests and builds, JS checks. The backend virtual environment itself is blocked, so full mypy and every backend test run in CI (Python 3.11, locked dependencies).
+- **Windows Application Control is permanent for this project.** It blocks psycopg's `pq` DLL, and `cryptography` when Python runs detached. Nothing may be changed or bypassed. Database-backed tests (backend suite, Android end-to-end) run in GitHub Actions. Since 2026-12-02 the backend suite can also run locally inside Docker Desktop Linux containers, where Application Control does not apply to Python: the full PostgreSQL suite on the current changes passed there (310/310 tests passed, with zero failures, errors or skips, in an isolated throwaway database on 2026-12-02); CI has not yet run on these changes and remains the reference. A local pure-Python driver (pg8000) was tried and removed: it does not support the libpq `options` the fixtures use, and would diverge from production. Locally runnable now: Ruff (standalone binary), mypy and pytest only for standard-library modules (a tooling-only Python 3.13 environment), Android JVM tests and builds, JS checks. The backend virtual environment itself is blocked on Windows, so full mypy and every backend test run in CI (Python 3.11, locked dependencies) or in the Docker containers described above.
 
 ## Local environment (this machine)
 - PostgreSQL 16.4 portable at `%LOCALAPPDATA%\inai-pg` on port 55432 with trust auth (dev only). Start with `pgsql\bin\pg_ctl -D data -o "-p 55432" -l log.txt start`.
@@ -113,3 +114,32 @@ See `docs/audits/prompt15-android-release.md` (signing, staging, network policy,
 - **End-to-end validation path:** new CI job `android-e2e-record` and self-test phase `e2e-record` (`src/selftest/RecordSelfTest.tsx`, `.github/scripts/android_e2e_record.sh`). It records on an emulator with real AudioRecord from a synthetic host signal, through the real backend with the fake provider, to the encrypted store. It passed in run 46626659640 after five diagnosed failures (one test-harness defect, one wrong check field, one real app crash fixed as I18, and the headless emulator feeding the microphone silence, fixed by running the emulator on a virtual display). It is emulator evidence only.
 - **Release blockers as tasks:** `tasks.md` Milestone 10 (T10.1 to T10.8), and a status table for every task.
 - **Handover:** `docs/handover.md` (status, evidence, blockers, device requirements, demo readiness).
+
+## Demo recovery, local test ASR and evaluation (2026-12-01 to 2026-12-02; uncommitted)
+- **Docker-based demo setup on Windows:**
+  - **Containers:** Docker Desktop runs PostgreSQL 16 (`inai-demo-pg`, no published port) and two test backends: `inai-demo-backend` with the fake provider on `127.0.0.1:8000`, and `inai-sherpa-backend` with the local Sherpa model on `127.0.0.1:8001`.
+  - **Hardening:** images pinned by digest, all capabilities dropped, `no-new-privileges`, and read-only mounts for the source code, package environments and model.
+  - **Application Control:** Python runs inside Linux containers, so Application Control does not apply and was not bypassed.
+  - **Procedure:** `docs/demo/2026-12-04-demo-runbook.md`.
+- **Database recovery:** after the original containers disappeared, the demo data was archived from the original volume (mounted read-only), verified file by file including modification times, and restored into a separate clone volume. The original volume was never mounted read-write or started. Migration version `0004_idempotency_operation`.
+- **Local test ASR (`backend/src/inai_backend/asr/sherpa.py`, optional extra `sherpa`):**
+  - **Model:** sherpa-onnx 2.0.3 with `sherpa-onnx-streaming-zipformer-en-2023-06-26`, pinned to Hugging Face revision `672fbf1b…` and checksum-verified before loading. It runs in-process, so no audio leaves the server.
+  - **Decoding:** greedy search; end-of-utterance rules of 2.4 s, 1.2 s and 20 s; `pcm_s16le@16000`.
+  - **Where it is used:** only by the test server (`--provider sherpa`), with a catalog entry labelled "English (open-source test model)" (`verified_limited`, `tests-only`). The production catalog stays empty.
+- **Server pre-roll (`streaming/registry.py`):** at most 400 ms of in-memory lead-in, fed into each new provider session so the first word isn't cut off. It is cleared on pause, stop, gaps, rotation and errors, and never stored.
+- **Test server (`tests/e2e/fake_stream_server.py`):** `--reuse-schema e2e_<hex>` attaches to an existing schema read-only (checked at head and never migrated). It is never dropped on exit.
+- **Spelling corrections (approved):** whole-word `TO DAY`/`TO MORROW`/`TO NIGHT` → `TODAY`/`TOMORROW`/`TONIGHT`, and `HULLO`/`HALLO`/`HOLLO` → `HELLO`. They apply the same way to interim and final results. `HALLOW` and approximations of "Inai" are not mapped. New finals become `original_text`, existing transcripts are not rewritten, and `edited_text` is untouched.
+- **Known limitations:**
+  - English only and not validated for Indian English.
+  - "Inai" is misrecognised ("Inay", "unite", "in e").
+  - One-off errors such as "Hollow" and "Torea".
+  - A rare false correction is possible ("to day care").
+  - Possessive forms such as `TO DAY'S` are not corrected.
+- **Nemotron:** evaluated offline on synthetic speech and **not adopted**: about 6× the compute and 5.5× the memory, and it doesn't fix "Inai". Figures are in `docs/handover.md` section 7.
+- **Credential:** the local demo database credential was rotated on 2026-12-02 as a precaution. No credentials are in the repository or the documentation.
+- **Checked:** Ruff format and lint, and mypy (CI configuration), are clean. pytest without a database: 167 passed, 143 skipped. Full PostgreSQL suite on the current changes: 310/310 tests passed, with zero failures, errors or skips, in an isolated throwaway database on 2026-12-02. CI has not yet run.
+- **Not yet verified:**
+  - CI on these changes;
+  - the formal device plan (informal phone evidence is in `docs/testing/android-device-test-plan.md`);
+  - Indian-English accuracy.
+- **Local only, never commit:** `app/src/config.ts` (`DEV_TARGET='device'`, `devTestBackendAuth: true`).

@@ -1,6 +1,6 @@
 # Android physical-device test plan (Prompt 6 / T4.2)
 
-Status: **not yet run**. No physical device was connected when the engine was built. Record the device model, Android version, OEM skin, build and date for every run. Do not mark a case passed without running it.
+Status: **formal cases not yet run.** Informal demo evidence from one phone (2026-12-01/02) is recorded below and does not pass any case. Record the device model, Android version, OEM skin, build and date for every run. Do not mark a case passed without running it.
 
 ## Setup
 1. Enable developer options and USB debugging on the device and connect it. `adb devices -l` must list it.
@@ -32,6 +32,35 @@ Status: **not yet run**. No physical device was connected when the engine was bu
 | Device | Android | Build | Date | Result |
 |---|---|---|---|---|
 | | | | | |
+
+## Informal demo evidence (not completed test cases)
+These runs were demo rehearsals and diagnostics, not executions of the cases above. **No A, P or R case is passed by them.**
+
+| Item | Value |
+|---|---|
+| Device | Motorola edge 20 fusion |
+| Android | 13 |
+| Build | Debug build `com.inai` (versionName 1.0, versionCode 1), installed 2026-12-01. JavaScript came from Metro over `adb reverse`. Local-only settings `DEV_TARGET='device'` and `devTestBackendAuth: true`, not committed |
+| Backend | Local test server in Docker Desktop (`docs/demo/2026-12-04-demo-runbook.md`). Fake provider, or the local Sherpa test model (streaming Zipformer English) |
+| Dates | 2026-12-01 (evening) and 2026-12-02 |
+
+Observed:
+- **Recording flow:** onboarding and consent, Specific Conversation recording, pause and resume, Stop. History, the transcript detail screen and editing worked with the encrypted local store.
+- **Live captions:** interim results then finals with times, from the fake provider and from the local test model.
+- **Local test model, before the spelling corrections:** "Hello" became "Hallo", "Inai" became "Inay", "Today" became "To day", and "Hello Inai, how are you today" became "Hallow in e how are you to day".
+- **After the corrections:**
+  - "Hello" became "Hollow" in one utterance and "Hello" in another;
+  - "Today" was first recognised as "Torea", then as "Today" on a second attempt;
+  - the sentence became "Hello unite how are you today";
+  - "Inai" is still misrecognised.
+- **Pipeline:**
+  - one final per phrase;
+  - no duplicated finals;
+  - 0 capture gaps;
+  - no backend warnings or errors;
+  - pause and resume opened new provider sessions;
+  - every stream ended with `user_stop` once the recording was stopped.
+- **Not observed or not checked:** TalkBack, font scaling, Indic scripts, battery and OEM behaviour, calls, permission revocation, storage and backup checks, and long sessions. These remain formal cases.
 
 ## Prompt 14 additions (Android-first): not yet run
 These need a physical Android device. Emulator results do not count for them. Record the device, Android version, OEM skin, build and date.

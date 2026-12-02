@@ -1,4 +1,4 @@
-# Inai handover (Prompt 16, 2026-12-01)
+# Inai handover (Prompt 16, 2026-12-01; demo and local-ASR update 2026-12-02)
 
 Android-first MVP of an accessibility-first live-caption app for deaf and hard-of-hearing people. **Not production-ready:** the release blockers below are open. iOS is deferred. Nothing has been released or deployed.
 
@@ -25,9 +25,11 @@ Android-first MVP of an accessibility-first live-caption app for deaf and hard-o
 | Firebase ID-token verification (server) | Yes | Test doubles in CI | A real Firebase project |
 | WebSocket streaming (auth, resume, expiry, one active stream, gaps, rotation, limits) | Yes | CI with the fake provider | Real provider, real networks |
 | Fake ASR provider | Yes (development and tests only; refused outside `INAI_ENV=dev`) | CI | n/a |
+| Local Sherpa test provider (`asr/sherpa.py`: sherpa-onnx 2.0.3, streaming Zipformer English model pinned to a published revision and checksum-verified before loading; whole-word spelling corrections) | Yes, **experimental, test server only** (`tests/e2e/fake_stream_server.py --provider sherpa`, catalog entry "English (open-source test model)", status `verified_limited`, evidence `tests-only`) | Unit tests with a scripted recogniser and one real-model test on the model's own sample (local, 2026-12-02); informal phone demo runs | Indian English, conversational speech, noise, accuracy at scale; not offered in the production catalog |
+| Server pre-roll (`streaming/registry.py` `PreRoll`, 400 ms, memory only) | Yes | Unit and API tests. Full PostgreSQL suite on the current changes: 310/310 tests passed, with zero failures, errors or skips, in an isolated throwaway database on 2026-12-02 | CI has not yet run on these uncommitted changes |
 | Sarvam adapter | Yes, **disabled** | Mocked tests only | Never called; data terms unverified |
 | Android native engine (AudioRecord, VAD, chunker, foreground service, replay buffer, transport) | Yes | JVM tests; transport end-to-end against the real backend in CI (4 tests) | Physical microphones, OEM behaviour, screen lock, calls, long sessions |
-| End-to-end recording on Android (microphone to backend to encrypted store) | Yes (Prompt 16 CI job) | Emulator in CI (run 46626659640): virtual microphone fed a synthetic signal, fake provider | Physical device; real speech; a real provider |
+| End-to-end recording on Android (microphone to backend to encrypted store) | Yes (Prompt 16 CI job) | Emulator in CI (run 46626659640): virtual microphone fed a synthetic signal, fake provider. Informal demo runs on one physical phone (2026-12-01 and 2026-12-02) with the fake and the local Sherpa providers | Formal physical-device cases; a production provider |
 | App UI (recording, history, detail, edit, settings, consent, deletion) | Yes | Jest (148 tests) | TalkBack, 200% font, Indic rendering on a device; deaf and hard-of-hearing users |
 | Encrypted offline store (SQLCipher, Keystore-wrapped key, wipe, backup exclusion) | Yes | Jest; emulator self-test in CI | Hardware-backed Keystore; OEM Keystore; restore to a new device |
 | Offline edits and sync (compare-and-set, conflicts, cursor expiry) | Yes | Jest; emulator e2e job (run 46626659640) | Device, poor networks |
@@ -35,7 +37,7 @@ Android-first MVP of an accessibility-first live-caption app for deaf and hard-o
 | Signed release build and guards | Yes | CI (throwaway key), APK inspection, emulator launch | Real upload key; Play |
 | App sign-in (Firebase) | **No** (T10.1) | n/a | n/a |
 | Split, merge, export, delete UI | **No** (APIs only) | n/a | n/a |
-| Verified languages | **None** (catalog empty) | n/a | T8.3 |
+| Verified languages | **None** in the production catalog (empty). The test server's catalog has one test-only English entry for the local Sherpa model | n/a | T8.3 |
 | iOS | Deferred | No | Everything |
 
 ## 3. Running it
@@ -44,6 +46,7 @@ Android-first MVP of an accessibility-first live-caption app for deaf and hard-o
 - **Android (local):** set `JAVA_HOME` and `ANDROID_HOME`, then `cd app/android && gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug -PreactNativeArchitectures=arm64-v8a`.
 - **Release build:** see `docs/release/android-release.md`. It needs `-PinaiEnvironment`, the endpoints and an upload key from environment variables, and refuses the debug key.
 - **Backend (Linux or macOS, or CI):** `cd backend && uv sync --locked && uv run pytest` with `INAI_TEST_DATABASE_URL` pointing at PostgreSQL 16. Required production configuration and limits: `backend/README.md`.
+- **Local demo on this Windows machine (Docker Desktop, 2026-12-02):** PostgreSQL and both test backends run as Linux containers, so Windows Application Control does not apply to their Python and nothing on Windows is changed or bypassed. Containers, startup order, phone port mappings, Metro and health checks: `docs/demo/2026-12-04-demo-runbook.md`. The database credential is not in the repository or the docs.
 
 ## 4. Remaining production blockers
 Each blocker is a task in `tasks.md` Milestone 10:
@@ -76,12 +79,24 @@ Fixed on the emulator, device verification outstanding: the signed staging relea
 - **Builds:** a staging release build signed with a non-debug key (`com.inai.staging`) for the R cases. A debug build against the loopback backend (`docs/testing/live-transcription-e2e.md`) for capture cases until T10.1 and T10.2 exist.
 - **Not acceptable as evidence:** emulator results (CI) and the synthetic test signal. Neither is evidence for physical microphones, hardware Keystore, OEM battery limits or real speech.
 
-## 6. Competition-demo readiness
-- **What can be demonstrated honestly today:**
-  - **Live captions with the fake provider:** Android, a debug build with the local loopback backend, and the development sign-in switched on locally only (`docs/testing/live-transcription-e2e.md`). The captions read `[fake transcript] ...` and are not speech recognition.
+## 6. Competition-demo readiness (updated 2026-12-02)
+- **Demo setup:**
+  - **Backends:** a local test backend in Docker Desktop on the Windows development machine. `inai-demo-backend` (fake provider) is on `127.0.0.1:8000` and `inai-sherpa-backend` (local Sherpa test model) on `127.0.0.1:8001`. Both share one PostgreSQL test database, `inai-demo-pg`.
+  - **Phone:** one physical Android 13 phone over USB. It runs a debug build with the development-only test sign-in, switched on locally in `app/src/config.ts` and never committed. JavaScript comes from Metro on `127.0.0.1:8081`.
+  - **Port forwarding:** `adb reverse` maps phone port 8000 to the Sherpa backend (8001), or to 8000 for the fake provider.
+  - **Runbook and rehearsal:** `docs/demo/2026-12-04-demo-runbook.md`.
+- **What can be demonstrated honestly:**
+  - **Live English captions from the local test model:** interim captions marked as such, then finals with times. This is real speech recognition, but **experimental**:
+    - English only;
+    - trained on read US English (LibriSpeech);
+    - not validated for Indian English or conversation;
+    - known errors: "Inai" becomes "Inay", "unite" or "in e"; "hello" sometimes becomes "Hollow"; "today" once became "Torea".
+  - **Spelling corrections:** whole-word, approved. `TO DAY`/`TO MORROW`/`TO NIGHT` become "today"/"tomorrow"/"tonight", and `HULLO`/`HALLO`/`HOLLO` become "hello". `HALLOW` is not mapped, and no approximation of "Inai" is guessed.
+  - **Live captions with the fake provider:** the captions read `[fake transcript] ...` and are not speech recognition.
   - **The app's other features:**
     - consent notices;
     - Specific and Full-Day recording controls with visible state and haptics;
+    - pause and resume;
     - capture-gap banners;
     - day-wise history;
     - editing with the original preserved, and revert;
@@ -90,17 +105,44 @@ Fixed on the emulator, device verification outstanding: the signed staging relea
     - caption size and high contrast;
     - the privacy screen;
     - account deletion.
-- **What it needs:** a machine where the backend can run with PostgreSQL 16. This Windows machine cannot, because of Application Control. It also needs the phone or emulator on the same machine through `adb reverse` or `10.0.2.2`.
 - **What cannot be demonstrated:**
-  - real transcription in any language (no provider is enabled, and no language is verified);
+  - a production speech provider or any verified production language (the production catalog is empty);
+  - Tamil, Telugu, Kannada, Malayalam or Hindi recognition;
   - sign-in with a real account;
   - a deployed backend;
   - iOS;
-  - Play Store installation.
-- **What to say:** state these limits on screen or in the narration. Do not present fake-provider captions as speech recognition, and do not claim support for any Indian language before T8.3.
-- **Readiness:** ready for a clearly labelled functional demo with the fake provider, pending one rehearsal on the demo machine. The rehearsal has not been done. Not ready for a demo of real speech recognition.
+  - Play Store installation;
+  - the formal device test results (not run).
+- **What to say:** use the narration and limitations statement in the runbook. Never present the test model as production speech recognition, as validated for Indian English, or as multilingual. Never present fake-provider captions as speech recognition.
+- **Readiness:**
+  - ready for a clearly labelled functional demo with the experimental local English model and the fake provider;
+  - one rehearsal on the demo setup is still required (checklist in the runbook);
+  - the containers do not restart on their own, so after a reboot follow the runbook's startup order.
 
-## 7. Incident and data notes
+## 7. Speech recognition evaluation (2026-12-02)
+- **Phone tests with the local Zipformer model:**
+  - **Before the corrections:** "Hello" became "Hallo", "Today" became "To day", and "Hello Inai, how are you today" became "Hallow in e how are you to day".
+  - **After the corrections:** "Hollow", "Torea", then "Today", and "Hello unite how are you today".
+  - **Pipeline:** no capture gaps and no backend errors. Pause and resume opened new provider sessions correctly.
+- **Offline analysis:** synthetic speech reproduced the errors, and the model's own sample decoded perfectly with the app's 200 ms chunks. The errors come from the model's training text (19th-century spellings) and its 502-token vocabulary, not from the app or the audio pipeline.
+- **Nemotron, evaluated offline and not adopted:** `sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8`, on 20 synthetic clips with 200 ms chunks:
+
+  | | Nemotron | Zipformer (with corrections) |
+  |---|---|---|
+  | Word error rate | 8.0% | 11.4% |
+  | Errors outside the "Inai" clips | 0 | 0 |
+  | "Inai" recognised | never | never |
+  | Real-time factor | about 0.50 | about 0.08 |
+  | Peak memory | about 960 MB | about 174 MB |
+  | Final result after end of speech | about 232 ms | about 35 ms |
+
+  Nemotron is about 6× the compute and 5.5× the memory. It is not in the repository or the demo. Zipformer remains the demo model.
+- **After the freeze:** contextual biasing ("hotwords") for "Inai", and a consented test with Indian-English speakers before choosing any model.
+
+## 8. Incident and data notes
 - No production data exists. CI uses only synthetic text, synthetic audio, test-double tokens and throwaway keys.
 - Raw audio is never stored. The replay buffer is memory-only and bounded. The emulator jobs check app storage for audio files.
 - A leaked token cannot appear in server logs through URLs, because query strings are redacted from Uvicorn's logs. Proxies must be configured to do the same (T10.2).
+- **2026-12-02, demo database:**
+  - **Recovery:** the local demo database was recovered from a verified archive into a separate clone volume. The original data volume was preserved and only ever mounted read-only.
+  - **Credentials:** the local demo database credential was rotated on 2026-12-02 as a precaution. No credentials are in the repository or the documentation.
