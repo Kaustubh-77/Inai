@@ -55,6 +55,61 @@ Development demo (2026-12-02): on one physical Android phone, with a debug build
 
 Current status, evidence and open blockers: `docs/handover.md` and `docs/progress.md`. Requirements, design and tasks: `.kiro/specs/inai-mvp/`.
 
+## Demo architecture
+
+The current demo runs entirely on one development computer and one USB-connected Android phone.
+
+| Part | What runs | Where |
+|---|---|---|
+| Android app | Debug build of the React Native app with the native Kotlin audio engine (capture, voice activity detection, chunking, WebSocket streaming). Raw audio never reaches JavaScript. | Physical Android phone |
+| JavaScript bundle | Metro, the React Native development server | Development computer, port 8081 |
+| Backend | The FastAPI app, started by the repository's test server (`backend/tests/e2e/fake_stream_server.py`) with a test-only token verifier | Docker Linux containers on the development computer |
+| Speech recognition | sherpa-onnx 2.0.3 with the streaming Zipformer English model `sherpa-onnx-streaming-zipformer-en-2023-06-26`, pinned and checksum-verified, running on the computer's CPU | Backend container, port 8001 |
+| Fallback | The same backend with the fake provider, which returns marked placeholder text and is not speech recognition | Backend container, port 8000 |
+| Database | PostgreSQL 16, shared by both backend containers, with no published port | Docker container |
+| Connectivity | `adb reverse` over USB. The app always calls port 8000 on the phone. Mapping it to 8001 selects Sherpa; mapping it to 8000 selects the fake provider. | USB cable |
+
+Audio is sent only to the backend on the development computer, is not stored, and never leaves that machine. Transcript text is stored in the local PostgreSQL database.
+
+**The demo is not independently accessible.** It needs the development computer running Docker and Metro, and a phone connected over USB with `adb reverse`. No backend is hosted, the app uses a development-only test sign-in, and there is no published APK. Someone without this setup cannot use the app. The demo video shows the working setup.
+
+## Running the demo (local backend required)
+
+### Prerequisites
+
+- **Computer:** x86_64, able to run Docker Linux containers, with about 4 GB of RAM or more available to Docker (the idle stack used about 0.4 GB).
+- **Phone:** Android 7.0 or later (tested on Android 13), USB debugging enabled, and a USB data cable.
+- **Software:** Git, Docker Desktop or Docker Engine, Node.js and npm, a JDK, and the Android SDK with platform-tools (`adb`), NDK 27.1 and build tools 37. See `docs/setup/toolchain-and-local-setup.md`.
+- **Backend environment (inside the container):** Python 3.11 with `uv sync --extra sherpa`, PostgreSQL 16, and the Zipformer model at the revision pinned in `backend/src/inai_backend/asr/sherpa.py`, with `INAI_SHERPA_MODEL_DIR` pointing to it.
+- **Room:** a quiet room where only people who have agreed to be recorded speak.
+
+### Quick start
+
+Once the containers exist (see the limitations below), the startup order, port mappings and health checks are in `docs/demo/2026-12-04-demo-runbook.md`:
+
+1. Clone the repository and run `npm ci` in `app/`.
+2. Start Docker, then PostgreSQL (wait until it is healthy), then the backends (each logs `READY`).
+3. Connect the phone and map the ports: `adb reverse tcp:8000 tcp:8001`, `adb reverse tcp:8001 tcp:8001`, `adb reverse tcp:8081 tcp:8081`.
+4. Start Metro from `app/`: `npm start -- --host 127.0.0.1`.
+5. Install the debug build from `app/android`: `gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a`. The development-only test sign-in is switched on locally in the app configuration and must never be committed.
+6. Open the app. The recording language must read "English (open-source test model)", which confirms the phone is routed to Sherpa.
+
+## Reproducibility limitations
+
+- **No container definitions are committed.** There is no Dockerfile or Compose file. The demo containers were created by hand on the development machine, and the runbook assumes they already exist.
+- **Model download is not automated.** No tracked script fetches the Zipformer model. It must be downloaded from Hugging Face at the pinned revision. The backend refuses to load it unless the files match the published checksums.
+- **The backend is the test server.** It accepts test tokens only and binds to loopback by default. Run `--host 0.0.0.0` only inside a container whose port is published on `127.0.0.1`, and never expose it beyond the machine.
+- **Development-only sign-in.** Real sign-in (Firebase Authentication) is not integrated in the app, so release builds cannot sign in.
+- **One device and one machine.** The demo has been run informally on one Android 13 phone. The formal physical-device test plan has not been run.
+
+## How Kiro was used
+
+- **Steering:** five steering files in `.kiro/steering/` record the product decisions, architecture, coding standards, platform constraints, and privacy and accessibility rules. They acted as standing rules throughout development, for example "raw audio never crosses into JavaScript", "original transcript text is immutable", and "no language is offered until it is verified".
+- **Specs:** `.kiro/specs/inai-mvp/` holds the requirements (FR-01 onwards), the design (architecture, native engine, WebSocket protocol, database schema, sync, recovery, security) and the implementation tasks (milestones with task IDs and "done when" criteria). A set of amendments (A1-A14), approved by the project owner on 2026-11-25, is marked inline where it changed the spec.
+- **Implementation assistance:** development followed a 16-prompt roadmap mapped to the spec's milestones and tasks, recorded with its evidence in `docs/progress.md`. Kiro agent sessions implemented and tested the work prompt by prompt, and the project owner reviewed and approved each step.
+- **Workflow:** changes were checked by GitHub Actions (backend suite on PostgreSQL, app checks, Android JVM and end-to-end tests, emulator and release-build checks) before being recorded as verified. Read-only audits preceded consequential changes, such as licensing, branding, branch updates, CI failure analysis and hosting feasibility. Approved decisions were then written back into the steering and spec files.
+- **Not used:** no Kiro hooks, MCP configuration or custom agents are committed to this repository.
+
 
 **Vision:** Building a more inclusive world where language and hearing barriers don't limit everyday communication.
 
