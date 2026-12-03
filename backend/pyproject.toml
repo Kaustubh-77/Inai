@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Inai MVP backend (FastAPI). See .kiro/specs/inai-mvp/ for requirements and design."
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
-license = { text = "Proprietary" }
+license = { text = "GPL-3.0-only" }
 # Approved M1 stack. Versions are pinned by uv.lock, which is generated with `uv lock`
 # (see .github/workflows/t04-lock-and-verify.yml) and committed after review.
 dependencies = [

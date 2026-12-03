@@ -57,3 +57,11 @@ Current status, evidence and open blockers: `docs/handover.md` and `docs/progres
 
 
 **Vision:** Building a more inclusive world where language and hearing barriers don't limit everyday communication.
+
+## License
+
+The source code in this repository is licensed under the GNU General Public License v3.0. See `LICENSE`.
+
+The Inai name, the Inai logo and the branding artwork derived from it are excluded from the GPL-3.0 source-code license grant. They have a separate rights status, which is pending confirmation, and this repository grants no license to them. The affected files are listed in `docs/legal/branding-artwork.md`. Anyone redistributing a build should replace them with their own artwork.
+
+Third-party components keep their own licenses. See `THIRD_PARTY_NOTICES.md` and `docs/legal/third-party-licenses.md`.
