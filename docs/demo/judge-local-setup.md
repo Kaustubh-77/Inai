@@ -198,11 +198,11 @@ Download `inai-1.0-demo-arm64-debug.apk` from the Inai pre-release [v1.0.0-demo]
 - It is a **debug build**, signed with the standard Android debug key.
 - The app's JavaScript is embedded in development mode, so Metro is not needed. Development warnings may appear on screen.
 - It calls `localhost:8000` on the phone, which `adb reverse` forwards to your backend (step 8).
-- It was built from this repository with two development settings switched on in `app/src/config.ts`:
+- The published APK was built from this repository's source at tag `v1.0.0-demo` **plus two local development overrides in `app/src/config.ts` that are not committed**:
   - `DEV_TARGET = 'device'`, so it uses `localhost` through `adb reverse`;
   - `devTestBackendAuth: true`, the development test sign-in, which works only with the test server.
 
-  Neither setting is a secret. The committed defaults are off, so a build made from the repository without these two changes won't sign in.
+  Neither setting is a secret. The committed defaults at the tag are `DEV_TARGET = 'emulator'` and `devTestBackendAuth: false`. **Building directly from the tag, without these two overrides, does not reproduce the published demo's configuration:** that build will not sign in to the test server. This project does not claim an exact, reproducible source-to-binary build. The two overrides are described in [`local-demo-build-overrides.md`](local-demo-build-overrides.md).
 
 Check the file, then install it with the phone connected:
 
@@ -214,7 +214,7 @@ adb install -r inai-1.0-demo-arm64-debug.apk
 
 The first time, accept the "Allow USB debugging?" prompt on the phone. Android or Play Protect may warn that the app comes from an unknown source. The app installs as "Inai". If another app with the package name `com.inai` is already installed with a different signature, uninstall it first.
 
-[Reported by the developer: installation, start-up without Metro, and all tests in section 9 passed on one Android 13 phone.]
+[Reported by the developer, one Android 13 phone: installation and start-up without Metro. This is not recorded in `docs/testing/`. The recorded informal phone observations are listed in the table at the end of this guide. The formal device test plan has not been run.]
 
 **Optional: build the APK yourself.** You need Node.js, a JDK 17 and the Android SDK (`docs/setup/toolchain-and-local-setup.md`). Change only the two settings above in your local copy of `app/src/config.ts`, then from `app/`:
 
@@ -305,8 +305,12 @@ When you have finished, stop the server (Ctrl+C) and the database. Delete your t
 | Item | Status |
 |---|---|
 | APK identity, size, architecture, embedded JavaScript and SHA-256 | **Verified** by inspecting the APK file |
-| The APK installs over USB, starts without Metro, and passes all app tests in section 9 | **Reported** by the developer on one Android 13 phone. Start-up without Metro was also checked from the device log. |
-| Real Sherpa recognition, History, editing, bookmarks, search and settings with the test server and PostgreSQL 16 | **Reported** on the maintainers' setup (backend in a Docker Linux container) |
+| The APK installs over USB and starts without Metro | **Reported** by the developer on one Android 13 phone. Not recorded in `docs/testing/`. |
+| Section 9 steps 1 to 5 (start-up, consent, live recognition, pause and resume, stop) and History (step 6) | **Physical-device testing reported** (informal runs, one Android 13 phone, local Sherpa backend and PostgreSQL), recorded in `docs/testing/android-device-test-plan.md` for the debug build with Metro-served JavaScript. Not recorded for the published embedded-JavaScript APK. |
+| Editing (section 9 step 7) | Editing: **physical-device testing reported** (same record). Revert: **automated-test verified only**. |
+| Bookmarks, search, caption size, high contrast and offline reading and editing (steps 8 to 11) | **Automated-test verified only** (Jest and CI). No physical-device observation is recorded. Please report any problem. |
+| Full-Day mode, capture gaps and interruptions, TalkBack, 200% font scaling, Tamil, Telugu, Kannada and Malayalam rendering, and testing with deaf or hard-of-hearing users | **Not verified on a device.** Full-Day and gaps are automated-test verified only. |
+| Formal physical-device test plan | **Not run.** No case has been passed. |
 | Model checksums and file sizes | **Verified** against the values pinned in the source |
 | Running the backend with `uv` directly on a judge's computer (steps 6 and 11) | **Not yet verified** on a fresh machine |
 | The PostgreSQL command (step 4) and model download commands (step 5) as written | **Not yet verified** |

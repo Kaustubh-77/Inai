@@ -24,16 +24,16 @@ Inai is an accessibility-first Android app that turns nearby speech into live ca
 
 ### Implemented and tested
 
-Tested manually by the developer on one physical Android 13 phone with the local Sherpa backend, and covered by automated tests in GitHub Actions:
+All items below are covered by automated tests in GitHub Actions. Items marked **[Phone]** were also observed by the developer in informal runs on one physical Android 13 phone with the local Sherpa backend (recorded in `docs/testing/android-device-test-plan.md`). Items marked **[Automated only]** have no recorded physical-device observation. The formal physical-device test plan has not been run, and no case in it has been passed.
 
-- **Live captions:** provisional text marked "Live", then confirmed captions with times.
-- **Recording controls:** explicit start, pause, resume and stop, with a visible recording state and a persistent notification.
-- **Saved conversations:** confirmed captions are saved as they arrive, and the transcript can be opened after stopping.
-- **Day-wise History:** conversations grouped by date, with message counts and timestamps.
-- **Transcript editing:** correct a caption and revert it at any time. The original text and the edited text are stored separately, and the database prevents the original from being overwritten.
-- **Bookmarks and search** across saved transcripts.
-- **Accessibility settings:** adjustable caption size and a high-contrast theme.
-- **Offline use:** previously synchronised transcripts can be read, searched and edited without a connection. Edits are queued, synchronised later, and conflicts are shown to the user instead of being silently overwritten.
+- **Live captions [Phone]:** provisional text marked "Live", then confirmed captions with times.
+- **Recording controls [Phone]:** explicit start, pause, resume and stop, with a visible recording state and a persistent notification.
+- **Saved conversations [Phone]:** confirmed captions are saved as they arrive, and the transcript can be opened after stopping.
+- **Day-wise History [Phone: History screen observed]:** conversations grouped by date, with message counts and timestamps.
+- **Transcript editing [Phone: editing observed; revert [Automated only]]:** correct a caption and revert it at any time. The original text and the edited text are stored separately, and the database prevents the original from being overwritten.
+- **Bookmarks and search [Automated only]** across saved transcripts.
+- **Accessibility settings [Automated only]:** adjustable caption size and a high-contrast theme.
+- **Offline use [Automated only]:** previously synchronised transcripts can be read, searched and edited without a connection. Edits are queued, synchronised later, and conflicts are shown to the user instead of being silently overwritten.
 
 ### Implemented but not fully verified
 
@@ -89,7 +89,9 @@ The Android demo **requires a locally running backend**. No Inai backend is host
 - package `com.inai`, version 1.0, arm64-v8a, about 71.3 MB;
 - SHA-256 `BACB323EFC396FE2E6F30D581A196B431DE286753A029D884F44D510E35D3EB8`.
 
-It is a debug build signed with the standard Android debug key. Its JavaScript is embedded, so Metro is not needed. It was built from this repository with two development settings switched on (physical-device mode and the development test sign-in), as described in the judge guide.
+It is a debug build signed with the standard Android debug key. Its JavaScript is embedded, so Metro is not needed.
+
+**Relationship between the APK and the source:** the public source is this repository at tag `v1.0.0-demo`. The published APK was built from that source **plus two local development overrides in `app/src/config.ts` that are not committed**: `DEV_TARGET = 'device'` and `devTestBackendAuth: true`. The committed defaults at the tag are `'emulator'` and `false`. Building directly from the tag, without the two overrides, does not reproduce the published demo's configuration, and that build will not sign in to the test server. This project does not claim an exact, reproducible source-to-binary build. A self-built APK is signed with the builder's own debug key, so its checksum will differ. The two overrides are described in [`docs/demo/local-demo-build-overrides.md`](docs/demo/local-demo-build-overrides.md).
 
 **Judges:** follow [`docs/demo/judge-local-setup.md`](docs/demo/judge-local-setup.md) to run the complete app on your own computer and Android phone. It covers:
 - prerequisites;

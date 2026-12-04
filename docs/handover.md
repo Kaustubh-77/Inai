@@ -1,6 +1,6 @@
 # Inai handover (Prompt 16, 2026-12-01; demo and local-ASR update 2026-12-02)
 
-Android-first MVP of an accessibility-first live-caption app for deaf and hard-of-hearing people. **Not production-ready:** the release blockers below are open. iOS is deferred. Nothing has been released or deployed.
+Android-first MVP of an accessibility-first live-caption app for deaf and hard-of-hearing people. **Not production-ready:** the release blockers below are open. iOS is deferred. No production release or deployment exists. A debug-build demo pre-release, `v1.0.0-demo` (Android arm64, local backend required, no hosted backend), was published on 2026-12-03. The tag points at commit `5c8e933`, a documentation-only change on top of `83b92f8`, the last commit with a full CI run. The published APK was built from that source plus two uncommitted local overrides in `app/src/config.ts` (`DEV_TARGET = 'device'` and `devTestBackendAuth: true`); the committed defaults at the tag differ, so the tag alone does not reproduce the demo's configuration.
 
 ## 1. Where things are
 | Area | Location |
@@ -79,7 +79,13 @@ Fixed on the emulator, device verification outstanding: the signed staging relea
 - **Builds:** a staging release build signed with a non-debug key (`com.inai.staging`) for the R cases. A debug build against the loopback backend (`docs/testing/live-transcription-e2e.md`) for capture cases until T10.1 and T10.2 exist.
 - **Not acceptable as evidence:** emulator results (CI) and the synthetic test signal. Neither is evidence for physical microphones, hardware Keystore, OEM battery limits or real speech.
 
-## 6. Competition-demo readiness (updated 2026-12-02)
+## 6. Competition-demo readiness (updated 2026-12-02; publication status and device-evidence summary added after the `v1.0.0-demo` pre-release)
+- **Publication status:** pre-release `v1.0.0-demo` (tag commit `5c8e933`) with one asset, `inai-1.0-demo-arm64-debug.apk` (debug build, arm64-v8a only, embedded JavaScript). It needs a locally run backend; nothing is hosted or deployed. Judge instructions: `docs/demo/judge-local-setup.md`. Source relationship: see the first paragraph of this document. The APK is not claimed to be exactly reproducible from the tag.
+- **Physical-device evidence (informal, one Android 13 phone, debug builds; no formal case passed):**
+  - **Physical-device testing reported:** onboarding and consent, Specific Conversation recording, pause, resume and stop, the recording notification, live interim and final captions (fake provider and local Sherpa model), saved finals, History, the transcript detail screen and editing. Source: `docs/testing/android-device-test-plan.md` and `docs/progress.md`. Those runs used JavaScript served by Metro. Installation and start-up of the published embedded-JavaScript APK is reported by the developer but not recorded in `docs/testing/`.
+  - **Automated-test verified only (no recorded device observation):** revert, bookmarks, search, caption size and high contrast, offline reading and editing, sync, Full-Day mode, capture gaps and interruption alerts, the privacy screen, account deletion.
+  - **Not verified:** TalkBack, system font scaling, Tamil, Telugu, Kannada and Malayalam rendering, OEM and battery behaviour, calls, long sessions, and any testing with deaf or hard-of-hearing users.
+  - **Code-inspection verified:** no claim in this section rests on code inspection alone.
 - **Demo setup:**
   - **Backends:** a local test backend in Docker Desktop on the Windows development machine. `inai-demo-backend` (fake provider) is on `127.0.0.1:8000` and `inai-sherpa-backend` (local Sherpa test model) on `127.0.0.1:8001`. Both share one PostgreSQL test database, `inai-demo-pg`.
   - **Phone:** one physical Android 13 phone over USB. It runs a debug build with the development-only test sign-in, switched on locally in `app/src/config.ts` and never committed. JavaScript comes from Metro on `127.0.0.1:8081`.
